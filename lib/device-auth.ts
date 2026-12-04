@@ -5,9 +5,8 @@ const REQUEST_TOPIC = "esp32/auth/request";
 const RESPONSE_PREFIX = "esp32/auth/response/";
 const RESPONSE_TIMEOUT_MS = 10000;
 
-// The device proves possession of the password-derived key without receiving
-// the password. A fresh request ID and challenge prevent response replay.
-export async function authenticateDevice(password: string): Promise<Buffer | null> {
+// A fresh request ID and challenge prevent response replay.
+async function requestDeviceChallenge(): Promise<{ request: string; saltHex: string; macHex: string }> {
   const url = process.env.MQTT_URL;
   if (!url) throw new Error("MQTT_URL is not configured");
   const id = randomBytes(16).toString("hex");
@@ -59,10 +58,25 @@ export async function authenticateDevice(password: string): Promise<Buffer | nul
       throw new Error("Invalid device authentication response");
     }
     const [saltHex, macHex] = response.split("|");
-    const key = pbkdf2Sync(password, Buffer.from(saltHex, "hex"), 10000, 32, "sha256");
-    const expected = createHmac("sha256", key).update(`login|${request}`).digest();
-    return timingSafeEqual(expected, Buffer.from(macHex, "hex")) ? key : null;
+    return { request, saltHex, macHex };
   } finally {
     if (client) await client.endAsync(true);
   }
+}
+
+function verifyChallenge(key: Buffer, request: string, macHex: string): boolean {
+  const expected = createHmac("sha256", key).update(`login|${request}`).digest();
+  return timingSafeEqual(expected, Buffer.from(macHex, "hex"));
+}
+
+// The device proves possession of the password-derived key without receiving the password.
+export async function authenticateDevice(password: string): Promise<Buffer | null> {
+  const { request, saltHex, macHex } = await requestDeviceChallenge();
+  const key = pbkdf2Sync(password, Buffer.from(saltHex, "hex"), 10000, 32, "sha256");
+  return verifyChallenge(key, request, macHex) ? key : null;
+}
+
+export async function verifyDeviceKey(key: Buffer): Promise<boolean> {
+  const { request, macHex } = await requestDeviceChallenge();
+  return verifyChallenge(key, request, macHex);
 }

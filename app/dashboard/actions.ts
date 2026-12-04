@@ -1,7 +1,30 @@
 "use server";
 
-import { requireCommandAccess } from "@/lib/auth";
+import { getDeviceKey, requireCommandAccess } from "@/lib/auth";
+import { verifyDeviceKey } from "@/lib/device-auth";
 import { publishMqttCommand } from "@/lib/mqtt-command";
+
+export async function checkDeviceOnline() {
+  const denied = await requireCommandAccess();
+  if (denied) return denied;
+  let key: Buffer;
+  try {
+    key = await getDeviceKey();
+  } catch {
+    return { ok: false, error: "Log in to check the device connection." };
+  }
+  try {
+    if (!await verifyDeviceKey(key)) {
+      return { ok: false, error: "The device response could not be verified. Try logging in again." };
+    }
+    return { ok: true };
+  } catch (error) {
+    console.error("[mqtt] device connection check failed", error);
+    return { ok: false, error: "Could not reach the device. It may be offline, or the connection to the service may have failed." };
+  } finally {
+    key.fill(0);
+  }
+}
 
 // Server Actions are public POST endpoints, so validate everything.
 export async function setColor(color: string) {

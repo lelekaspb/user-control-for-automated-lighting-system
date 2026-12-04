@@ -3,7 +3,7 @@ import { createHmac, pbkdf2Sync } from "node:crypto";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { test } from "node:test";
-import { authenticateDevice } from "../lib/device-auth.ts";
+import { authenticateDevice, verifyDeviceKey } from "../lib/device-auth.ts";
 
 const salt = "0123456789abcdef0123456789abcdef";
 const password = "test-access-password";
@@ -81,6 +81,10 @@ test("MQTT device challenge verifies the password and rejects invalid responses"
     await t.test("wrong password is rejected", async () => {
       assert.equal(await authenticateDevice("incorrect-password"), null);
     });
+    await t.test("device status verifies the session key", async () => {
+      assert.equal(await verifyDeviceKey(key), true);
+      assert.equal(await verifyDeviceKey(Buffer.alloc(32)), false);
+    });
     await t.test("malformed response is an error", async () => {
       response = "malformed";
       await assert.rejects(authenticateDevice(password), /Invalid device authentication response/);
@@ -88,6 +92,7 @@ test("MQTT device challenge verifies the password and rejects invalid responses"
     await t.test("retained messages are ignored", async () => {
       response = "retained-first";
       assert.deepEqual(await authenticateDevice(password), key);
+      assert.equal(await verifyDeviceKey(key), true);
     });
     assert.equal(new Set(requests).size, requests.length);
     assert.ok(requests.every((request) => !request.includes(password)));

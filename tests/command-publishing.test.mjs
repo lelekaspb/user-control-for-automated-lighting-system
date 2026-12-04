@@ -16,9 +16,10 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
     mqtt: { connectAsync: async () => client },
     "node:crypto": { createHmac },
     "@/lib/auth": {
-      getDeviceKey: async () => key,
+      getDeviceKey: async () => Buffer.from(key),
       requireCommandAccess: async () => null,
     },
+    "@/lib/device-auth": { verifyDeviceKey: async () => true },
   };
   const commandSource = readFileSync(new URL("../lib/mqtt-command.ts", import.meta.url), "utf8");
   const commandCompiled = ts.transpileModule(commandSource, {
@@ -64,6 +65,9 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
   assert.equal((await exports.setLdrEnabled(false)).ok, true);
   assert.equal((await exports.setLdrEnabled("false")).ok, false);
   assert.equal((await exports.setLdrEnabled(null)).ok, false);
+  assert.equal((await exports.checkDeviceOnline()).ok, true);
+  modules["@/lib/device-auth"].verifyDeviceKey = async () => false;
+  assert.equal((await exports.checkDeviceOnline()).ok, false);
   env.MQTT_URL = "mqtts://test";
   assert.equal((await wifiExports.addWifiNetwork("Home", "password")).ok, true);
   assert.equal((await wifiExports.forgetWifiNetwork("Home")).ok, true);
@@ -93,5 +97,6 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
 
   modules["@/lib/auth"].requireCommandAccess = async () => ({ ok: false, error: "Login required" });
   assert.equal((await exports.setLdrEnabled(true)).error, "Login required");
+  assert.equal((await exports.checkDeviceOnline()).error, "Login required");
   assert.equal(published.length, 9);
 });
