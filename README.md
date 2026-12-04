@@ -66,7 +66,8 @@ Run the MQTT challenge integration tests with Node.js 24:
 ## Pages
 
 - `/` home
-- `/dashboard` color picker and brightness control (publishes to MQTT through server actions)
+- `/dashboard` color, brightness and automatic lighting controls (publish to MQTT through server actions). The automatic lighting slider sends an LDR threshold from 0 to 3995 to `esp32/ldr/threshold`; it does not read the current setting from the device.
+- The automatic lighting preview simulates sensor readings and the device's 100-point hysteresis; it assumes automatic lighting is enabled and does not read or control the device.
 - `/settings` settings
 
 ## Deploy on Vercel

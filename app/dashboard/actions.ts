@@ -62,3 +62,18 @@ export async function setBrightness(brightness: number) {
     return { ok: false, error: "Could not reach the broker" };
   }
 }
+
+export async function setLdrThreshold(threshold: number) {
+  const denied = await requireCommandAccess();
+  if (denied) return denied;
+  if (!Number.isInteger(threshold) || threshold < 0 || threshold > 3995) {
+    return { ok: false, error: "Invalid LDR threshold" };
+  }
+  try {
+    await publish("esp32/ldr/threshold", String(threshold));
+    return { ok: true };
+  } catch (err) {
+    console.error("[mqtt] LDR threshold publish failed", err);
+    return { ok: false, error: "Could not reach the broker" };
+  }
+}
