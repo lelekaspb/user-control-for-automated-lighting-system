@@ -133,7 +133,7 @@ test("the UI requires a password and confirmation before removing networks", asy
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
     if (name === "./actions") return actions;
-    if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
+    if (name === "next/link" || name === "../components/Icon" || name === "./AccessPasswordSettings") return { __esModule: true, default: () => null };
     throw new Error(`Unexpected module: ${name}`);
   } });
   function render() { stateIndex = 0; return exports.default(); }

@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import Link from "next/link";
 import Icon from "../components/Icon";
 import { addWifiNetwork, forgetAllWifiNetworks, forgetWifiNetwork, getSavedWifiNetworks } from "./actions";
+import AccessPasswordSettings from "./AccessPasswordSettings";
 
 type Feedback = { error: boolean; text: string };
 type PendingRemoval = { kind: "one"; ssid: string } | { kind: "all" };
@@ -86,7 +87,7 @@ export default function WifiSettings() {
   }
 
   return <div className="dashboard-content">
-    <div className="page-heading"><span className="eyebrow">DEVICE SETTINGS</span><h2>Wi-Fi networks</h2><p>Manage networks saved on your ESP32.</p></div>
+    <div className="page-heading"><span className="eyebrow">DEVICE SETTINGS</span><h2>Settings</h2><p>Manage device access and Wi-Fi networks.</p></div>
     {feedback && <div className={`feedback settings-feedback ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}><Icon name={feedback.error ? "info" : "check"} size={21}/><span>{feedback.text}{feedback.error && feedback.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</span></div>}
     <div className="settings-grid">
       <section className="card control-card wifi-card" aria-labelledby="wifi-add-title">
@@ -125,6 +126,7 @@ export default function WifiSettings() {
           </div>}
         </div>
       </section>
+      <AccessPasswordSettings/>
     </div>
   </div>;
 }

@@ -60,6 +60,17 @@ configuration assumes one device per set of topics. Restrict broker access and
 use TLS: someone able to observe challenges can attempt offline password
 guessing. Use a strong access password.
 
+The settings page can change the access password while the device is online.
+Upload firmware supporting `esp32/auth/change` first. The app verifies the
+current password, encrypts the newly derived key and salt under the current
+device key, and sends a signed, non-retained command. It then verifies the new
+password with a fresh device challenge before updating the current session.
+Use HTTPS, a TLS MQTT connection and broker ACLs for `esp32/auth/#`.
+If confirmation fails, the change may still have taken effect: try logging in
+with the new password, then the old one. Other existing web sessions can view
+pages until they expire, but their old keys cannot authenticate device commands.
+In `AUTH_MODE=open`, update any configured `DEVICE_KEY_HEX` for other clients.
+
 Run the MQTT challenge integration tests with Node.js 24:
 `node --test tests/device-auth.test.mjs`.
 
@@ -75,8 +86,9 @@ Wi-Fi passwords are sent through the MQTT broker (a signature does not encrypt
 them). Use HTTPS for the app, `mqtts://` or `wss://` for the server-to-broker
 connection, TLS for the ESP32-to-broker connection, a trusted broker, and ACLs
 that restrict access to `esp32/wifi/#`. Wi-Fi settings and the saved list require
-command access. The firmware limits signed MQTT messages to 159 bytes, so some
-otherwise valid long SSID/password combinations cannot be sent together.
+command access. The web app limits signed Wi-Fi messages to 159 bytes for
+compatibility with older firmware, so some otherwise valid long SSID/password
+combinations cannot be sent together.
 New networks require a Wi-Fi password of 8–63 bytes.
 Removing the last usable network can require the device's setup portal after a
 restart. Because the firmware treats `all` specially and trims names, an SSID
