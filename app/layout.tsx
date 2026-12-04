@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Suspense } from "react";
 import AuthNav from "./AuthNav";
 import DashboardShell from "./components/DashboardShell";
+import { dashboardComponents } from "./dashboard/components";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -22,6 +23,7 @@ export default function RootLayout({
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
         <DashboardShell
+          components={dashboardComponents.map(({ id, name, icon }) => ({ id, name, icon }))}
           authNav={
             <Suspense fallback={null}>
               <AuthNav />

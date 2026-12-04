@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
+import { RememberDashboard } from "../components/DashboardShell";
 import { DEFAULT_COMPONENT_ID, getDashboardComponent } from "./components";
 
 type DashboardSearchParams = Promise<{ component?: string | string[] }>;
@@ -10,7 +11,7 @@ async function SelectedDashboard({ searchParams }: { searchParams: DashboardSear
   const selected = getDashboardComponent(component ?? DEFAULT_COMPONENT_ID);
   if (!selected) notFound();
   const Dashboard = selected.Dashboard;
-  return <Dashboard/>;
+  return <><RememberDashboard id={selected.id}/><Dashboard/></>;
 }
 
 export default function DashboardPage({ searchParams }: { searchParams: DashboardSearchParams }) {

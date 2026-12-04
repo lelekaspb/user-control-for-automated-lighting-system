@@ -42,6 +42,7 @@ test("registered components appear on home and open their own dashboard", async 
   const page = load("../app/dashboard/page.tsx", {
     react: { Suspense },
     "next/navigation": { notFound: () => { throw new Error("not found"); } },
+    "../components/DashboardShell": { RememberDashboard: () => null },
     "./components": registry,
   }).default;
   async function selected(params) {
@@ -49,9 +50,11 @@ test("registered components appear on home and open their own dashboard", async 
     const child = boundary.props.children;
     return child.type(child.props);
   }
-  assert.equal((await selected({})).type, Lighting);
-  assert.equal((await selected({ component: "lighting" })).type, Lighting);
-  assert.equal((await selected({ component: "camera" })).type, Camera);
+  assert.equal((await selected({})).props.children[1].type, Lighting);
+  assert.equal((await selected({ component: "lighting" })).props.children[1].type, Lighting);
+  const camera = await selected({ component: "camera" });
+  assert.equal(camera.props.children[1].type, Camera);
+  assert.equal(camera.props.children[0].props.id, "camera");
   await assert.rejects(selected({ component: "unknown" }), /not found/);
   await assert.rejects(selected({ component: "" }), /not found/);
   await assert.rejects(selected({ component: ["lighting", "camera"] }), /not found/);

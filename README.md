@@ -77,6 +77,9 @@ Run the MQTT challenge integration tests with Node.js 24:
 ## Pages
 
 - `/` lists the available components; select one to open its dashboard.
+- The sidebar links to the last opened component dashboard, remembered locally
+  in the browser. Before one is opened, it links to the component list. If
+  browser storage is unavailable, the selection lasts only for the current page session.
 - `/dashboard?component=lighting` shows color, brightness and automatic lighting controls (publish to MQTT through server actions). `/dashboard` defaults to lighting for existing links. The automatic lighting slider sends an LDR threshold from 0 to 3995 to `esp32/ldr/threshold`; it does not read the current setting from the device.
 - **Check device** performs a manual authenticated MQTT challenge. A verified response confirms the ESP32 was reachable through the broker at that moment; a failed check does not distinguish an offline device from broker, authorization or network problems. No status checks run automatically.
 - The automatic lighting mode buttons publish `1` or `0` to `esp32/ldr/enabled`. Enabled lets the sensor control the strip; disabled keeps the strip off. The app cannot confirm the device's current mode. The firmware starts with automatic lighting enabled; signed retained commands may be rejected as stale or replayed, so the setting is not guaranteed to survive a restart.
