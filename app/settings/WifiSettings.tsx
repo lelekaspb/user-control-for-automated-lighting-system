@@ -19,6 +19,7 @@ export default function WifiSettings() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const inFlight = useRef(false);
+  const forgetInput = useRef<HTMLInputElement>(null);
 
   async function run(operation: () => Promise<void>) {
     if (inFlight.current) return;
@@ -102,21 +103,13 @@ export default function WifiSettings() {
           <button className="button primary" disabled={busy} type="submit">Add network</button>
         </form>
       </section>
-      <section className="card control-card wifi-card" aria-labelledby="wifi-saved-title">
-        <div className="card-heading"><span className="icon-tile"><Icon name="sensors" size={28}/></span><div><h3 id="wifi-saved-title">Saved networks</h3><p>Last list reported by the ESP32</p></div></div>
-        <div className="wifi-card-body">
-          <p>The broker retains the last report. It may be stale and is not device confirmation.</p>
-          <button className="button subtle" disabled={busy} onClick={loadNetworks}>{networks === null ? "Load saved networks" : "Refresh list"}</button>
-          {networks !== null && (networks.length === 0 ? <p>No networks in the last report.</p> : <ul className="wifi-list">{networks.map((network, index) => <li key={`${index}-${network}`}><span>{network}</span><button type="button" className="button subtle" disabled={busy} onClick={() => { setForgetSsid(network); setPendingRemoval(null); }}>Select for removal</button></li>)}</ul>)}
-        </div>
-      </section>
       <section className="card control-card wifi-card" aria-labelledby="wifi-forget-title">
         <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="wifi-forget-title">Forget networks</h3><p>Remove saved Wi-Fi credentials</p></div></div>
         <div className="wifi-card-body">
           <p>Removing the last usable network may require the ESP32 setup portal after a restart. The current connection may remain active until then.</p>
           <form className="wifi-form" onSubmit={requestRemoval}>
             <label htmlFor="wifi-forget">Network name to forget</label>
-            <input id="wifi-forget" value={forgetSsid} onChange={event => { setForgetSsid(event.target.value); setPendingRemoval(null); }} required disabled={busy} autoComplete="off"/>
+            <input ref={forgetInput} id="wifi-forget" value={forgetSsid} onChange={event => { setForgetSsid(event.target.value); setPendingRemoval(null); }} required disabled={busy} autoComplete="off"/>
             <div className="wifi-actions"><button className="button subtle" disabled={busy} type="submit">Forget network…</button><button className="button danger" disabled={busy} type="button" onClick={() => { setFeedback(null); setPendingRemoval({ kind: "all" }); }}>Forget all…</button></div>
           </form>
           {pendingRemoval && <div className="wifi-confirm" role="group" aria-labelledby="wifi-confirm-title">
@@ -124,6 +117,14 @@ export default function WifiSettings() {
             <p>{pendingRemoval.kind === "all" ? "This removes every saved network. You may need the setup portal to reconnect after restart." : "This removes the saved credentials for this network."}</p>
             <div className="wifi-actions"><button type="button" className="button danger" disabled={busy} onClick={confirmRemoval}>Confirm removal</button><button type="button" className="button subtle" disabled={busy} onClick={() => setPendingRemoval(null)}>Cancel</button></div>
           </div>}
+        </div>
+      </section>
+      <section className="card control-card wifi-card" aria-labelledby="wifi-saved-title">
+        <div className="card-heading"><span className="icon-tile"><Icon name="sensors" size={28}/></span><div><h3 id="wifi-saved-title">Saved networks</h3><p>Last list reported by the ESP32</p></div></div>
+        <div className="wifi-card-body">
+          <p>The broker retains the last report. It may be stale and is not device confirmation.</p>
+          <button className="button subtle" disabled={busy} onClick={loadNetworks}>{networks === null ? "Load saved networks" : "Refresh list"}</button>
+          {networks !== null && (networks.length === 0 ? <p>No networks in the last report.</p> : <ul className="wifi-list">{networks.map((network, index) => <li key={`${index}-${network}`}><span>{network}</span><button type="button" className="button subtle" disabled={busy} onClick={() => { setForgetSsid(network); setPendingRemoval(null); forgetInput.current?.focus(); }}>Select for removal</button></li>)}</ul>)}
         </div>
       </section>
       <AccessPasswordSettings/>

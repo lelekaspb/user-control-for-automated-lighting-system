@@ -123,6 +123,7 @@ test("the UI requires a password and confirmation before removing networks", asy
   const actions = {
     forgetWifiNetwork: async value => { calls.push(value); return { ok: true }; },
     forgetAllWifiNetworks: async () => { calls.push("all"); return { ok: true }; },
+    getSavedWifiNetworks: async () => ({ ok: true, networks: ["Guest"] }),
   };
   const source = readFileSync(new URL("../app/settings/WifiSettings.tsx", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
@@ -145,6 +146,10 @@ test("the UI requires a password and confirmation before removing networks", asy
   }
   const button = (root, label) => find(root, node => node.type === "button" && node.props.children === label);
   let root = render();
+  const grid = find(root, node => node.props.className === "settings-grid");
+  assert.deepEqual(Array.from(grid.props.children.slice(0, 3), section => section.props["aria-labelledby"]), [
+    "wifi-add-title", "wifi-forget-title", "wifi-saved-title",
+  ]);
   assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-password").props.required, true);
   find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.onChange({ target: { value: "Home" } });
   root = render();
@@ -169,4 +174,14 @@ test("the UI requires a password and confirmation before removing networks", asy
   assert.deepEqual(calls, ["Home", "all"]);
   root = render();
   assert.ok(!button(root, "Confirm removal"));
+  button(root, "Load saved networks").props.onClick();
+  await new Promise(setImmediate);
+  root = render();
+  let focused = false;
+  find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.ref.current = { focus() { focused = true; } };
+  button(root, "Select for removal").props.onClick();
+  root = render();
+  assert.equal(focused, true);
+  assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.value, "Guest");
+  assert.deepEqual(calls, ["Home", "all"]);
 });
