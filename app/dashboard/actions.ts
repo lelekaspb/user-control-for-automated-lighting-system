@@ -77,3 +77,18 @@ export async function setLdrThreshold(threshold: number) {
     return { ok: false, error: "Could not reach the broker" };
   }
 }
+
+export async function setLdrEnabled(enabled: boolean) {
+  const denied = await requireCommandAccess();
+  if (denied) return denied;
+  if (typeof enabled !== "boolean") {
+    return { ok: false, error: "Invalid automatic lighting setting" };
+  }
+  try {
+    await publish("esp32/ldr/enabled", enabled ? "1" : "0");
+    return { ok: true };
+  } catch (err) {
+    console.error("[mqtt] automatic lighting publish failed", err);
+    return { ok: false, error: "Could not reach the broker" };
+  }
+}

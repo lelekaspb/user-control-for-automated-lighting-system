@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
-test("color, brightness, and LDR threshold commands publish authenticated payloads", async () => {
+test("lighting commands publish authenticated payloads and reject invalid inputs", async () => {
   const key = Buffer.alloc(32, 42);
   const published = [];
   const client = {
@@ -45,13 +45,19 @@ test("color, brightness, and LDR threshold commands publish authenticated payloa
   assert.equal((await exports.setLdrThreshold(3995)).ok, true);
   assert.equal((await exports.setLdrThreshold(3996)).ok, false);
   assert.equal((await exports.setLdrThreshold(1.5)).ok, false);
-  assert.equal(published.length, 4);
+  assert.equal((await exports.setLdrEnabled(true)).ok, true);
+  assert.equal((await exports.setLdrEnabled(false)).ok, true);
+  assert.equal((await exports.setLdrEnabled("false")).ok, false);
+  assert.equal((await exports.setLdrEnabled(null)).ok, false);
+  assert.equal(published.length, 6);
 
   for (const [index, expected] of [
     ["esp32/led/color", "255, 128, 1"],
     ["esp32/led/brightness", "128"],
     ["esp32/ldr/threshold", "0"],
     ["esp32/ldr/threshold", "3995"],
+    ["esp32/ldr/enabled", "1"],
+    ["esp32/ldr/enabled", "0"],
   ].entries()) {
     const { topic, payload, options } = published[index];
     const [value, counter, signature] = payload.split(";");
@@ -62,4 +68,8 @@ test("color, brightness, and LDR threshold commands publish authenticated payloa
     assert.equal(options.qos, 1);
     assert.equal(options.retain, true);
   }
+
+  modules["@/lib/auth"].requireCommandAccess = async () => ({ ok: false, error: "Login required" });
+  assert.equal((await exports.setLdrEnabled(true)).error, "Login required");
+  assert.equal(published.length, 6);
 });

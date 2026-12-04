@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Icon from "../components/Icon";
 import Link from "next/link";
-import { setBrightness, setColor, setLdrThreshold } from "./actions";
+import { setBrightness, setColor, setLdrEnabled, setLdrThreshold } from "./actions";
 import { simulateLightsOn } from "./thresholdSimulation";
 
 type Connection = "checking" | "connected" | "disconnected" | "unknown";
@@ -36,6 +36,7 @@ export default function LightControls() {
   const [connection, setConnection] = useState<Connection>("checking");
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [automationMessage, setAutomationMessage] = useState<{ text: string; error: boolean } | null>(null);
   const colorInput = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
@@ -109,6 +110,25 @@ export default function LightControls() {
     } catch {
       setConnection("unknown");
       setMessage({ error: true, text: "The automatic lighting request failed. Please try again." });
+    } finally { busy.current = false; setSending(false); }
+  }
+  async function applyLdrEnabled(enabled: boolean) {
+    if (busy.current) return;
+    busy.current = true;
+    setSending(true);
+    setMessage(null);
+    setAutomationMessage({ error: false, text: "Sending request…" });
+    try {
+      const result = await setLdrEnabled(enabled);
+      setConnection(result.ok ? "connected" : "unknown");
+      setConnectionError(null);
+      setAutomationMessage({
+        error: !result.ok,
+        text: result.ok ? `${enabled ? "Enable" : "Disable"} command published. Device confirmation is not available.` : result.error ?? "Automatic lighting command failed.",
+      });
+    } catch {
+      setConnection("unknown");
+      setAutomationMessage({ error: true, text: "The automatic lighting request failed. Please try again." });
     } finally { busy.current = false; setSending(false); }
   }
   function changeThreshold(value: number) {
@@ -188,6 +208,19 @@ export default function LightControls() {
             <p>Selected sensor threshold: <output htmlFor="ldr-threshold">{ldrThreshold}</output> (0–3995). The lights turn off above {ldrThreshold + 100}.</p>
             <p>MQTT topic: <code>esp32/ldr/threshold</code></p>
           </details>
+        </div>
+      </section>
+      <section className="card control-card automation-card" aria-labelledby="automation-title">
+        <div className="card-heading"><span className="icon-tile"><Icon name="automation" size={28}/></span><div><h3 id="automation-title">Automatic lighting mode</h3><p>Control whether the light sensor runs your lights</p></div></div>
+        <div className="automation-content">
+          <p>Enable automatic lighting to turn the strip on when it gets dark and off when it gets brighter.</p>
+          <p>Disable it to turn the strip off and keep it off, even when it&apos;s dark.</p>
+          <div className="automation-actions">
+            <button className="button primary" disabled={sending} onClick={() => void applyLdrEnabled(true)}>Enable automatic lighting</button>
+            <button className="button subtle" disabled={sending} onClick={() => void applyLdrEnabled(false)}>Disable automatic lighting</button>
+          </div>
+          <p className="automation-note">The current device setting is not available in the dashboard. The device may return to its startup setting after a restart.</p>
+          {automationMessage && <p className={`automation-feedback ${automationMessage.error ? "error" : ""}`} role={automationMessage.error ? "alert" : "status"}>{automationMessage.text}{automationMessage.error && automationMessage.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}
         </div>
       </section>
     </div>
