@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
-test("lighting commands publish authenticated payloads and reject invalid inputs", async () => {
+test("lighting and Wi-Fi commands publish authenticated payloads with the correct retain flag", async () => {
   const key = Buffer.alloc(32, 42);
   const published = [];
   const client = {
@@ -20,6 +20,22 @@ test("lighting commands publish authenticated payloads and reject invalid inputs
       requireCommandAccess: async () => null,
     },
   };
+  const commandSource = readFileSync(new URL("../lib/mqtt-command.ts", import.meta.url), "utf8");
+  const commandCompiled = ts.transpileModule(commandSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  const commandExports = {};
+  const env = {
+    MQTT_URL: "mqtt://test",
+    MQTT_COLOR_TOPIC: "esp32/led/color",
+    MQTT_BRIGHTNESS_TOPIC: "esp32/led/brightness",
+  };
+  function load(name) {
+    assert.ok(Object.hasOwn(modules, name), `Unexpected module: ${name}`);
+    return modules[name];
+  }
+  runInNewContext(commandCompiled, { exports: commandExports, require: load, process: { env }, console });
+  modules["@/lib/mqtt-command"] = commandExports;
   const source = readFileSync(new URL("../app/dashboard/actions.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
@@ -27,17 +43,16 @@ test("lighting commands publish authenticated payloads and reject invalid inputs
   const exports = {};
   runInNewContext(compiled, {
     exports,
-    require: (name) => {
-      assert.ok(Object.hasOwn(modules, name), `Unexpected module: ${name}`);
-      return modules[name];
-    },
-    process: { env: {
-      MQTT_URL: "mqtt://test",
-      MQTT_COLOR_TOPIC: "esp32/led/color",
-      MQTT_BRIGHTNESS_TOPIC: "esp32/led/brightness",
-    } },
+    require: load,
+    process: { env },
     console,
   });
+  const wifiSource = readFileSync(new URL("../app/settings/actions.ts", import.meta.url), "utf8");
+  const wifiCompiled = ts.transpileModule(wifiSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  const wifiExports = {};
+  runInNewContext(wifiCompiled, { exports: wifiExports, require: load, process: { env }, Buffer, console });
 
   assert.equal((await exports.setColor("#ff8001")).ok, true);
   assert.equal((await exports.setBrightness(50)).ok, true);
@@ -49,7 +64,11 @@ test("lighting commands publish authenticated payloads and reject invalid inputs
   assert.equal((await exports.setLdrEnabled(false)).ok, true);
   assert.equal((await exports.setLdrEnabled("false")).ok, false);
   assert.equal((await exports.setLdrEnabled(null)).ok, false);
-  assert.equal(published.length, 6);
+  env.MQTT_URL = "mqtts://test";
+  assert.equal((await wifiExports.addWifiNetwork("Home", "password")).ok, true);
+  assert.equal((await wifiExports.forgetWifiNetwork("Home")).ok, true);
+  assert.equal((await wifiExports.forgetAllWifiNetworks()).ok, true);
+  assert.equal(published.length, 9);
 
   for (const [index, expected] of [
     ["esp32/led/color", "255, 128, 1"],
@@ -58,6 +77,9 @@ test("lighting commands publish authenticated payloads and reject invalid inputs
     ["esp32/ldr/threshold", "3995"],
     ["esp32/ldr/enabled", "1"],
     ["esp32/ldr/enabled", "0"],
+    ["esp32/wifi/add", '{"ssid":"Home","pass":"password"}'],
+    ["esp32/wifi/forget", "Home"],
+    ["esp32/wifi/forget", "all"],
   ].entries()) {
     const { topic, payload, options } = published[index];
     const [value, counter, signature] = payload.split(";");
@@ -66,10 +88,10 @@ test("lighting commands publish authenticated payloads and reject invalid inputs
     assert.match(counter, /^\d+$/);
     assert.equal(signature, createHmac("sha256", key).update(`${topic}|${value}|${counter}`).digest("hex"));
     assert.equal(options.qos, 1);
-    assert.equal(options.retain, true);
+    assert.equal(options.retain, index < 6);
   }
 
   modules["@/lib/auth"].requireCommandAccess = async () => ({ ok: false, error: "Login required" });
   assert.equal((await exports.setLdrEnabled(true)).error, "Login required");
-  assert.equal(published.length, 6);
+  assert.equal(published.length, 9);
 });

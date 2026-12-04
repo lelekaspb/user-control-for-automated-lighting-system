@@ -1,0 +1,130 @@
+"use client";
+
+import { useRef, useState } from "react";
+import type { FormEvent } from "react";
+import Link from "next/link";
+import Icon from "../components/Icon";
+import { addWifiNetwork, forgetAllWifiNetworks, forgetWifiNetwork, getSavedWifiNetworks } from "./actions";
+
+type Feedback = { error: boolean; text: string };
+type PendingRemoval = { kind: "one"; ssid: string } | { kind: "all" };
+
+export default function WifiSettings() {
+  const [ssid, setSsid] = useState("");
+  const [password, setPassword] = useState("");
+  const [forgetSsid, setForgetSsid] = useState("");
+  const [networks, setNetworks] = useState<string[] | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const inFlight = useRef(false);
+
+  async function run(operation: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await operation();
+    } catch {
+      setFeedback({ error: true, text: "The request failed. Please try again." });
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run(async () => {
+      const result = await addWifiNetwork(ssid, password);
+      if (result.ok) {
+        setPassword("");
+        setFeedback({ error: false, text: "Add command published. The device has not confirmed it; refresh the report after it processes the command." });
+      } else {
+        setFeedback({ error: true, text: result.error ?? "Could not publish the add command." });
+      }
+    });
+  }
+
+  function loadNetworks() {
+    void run(async () => {
+      const result = await getSavedWifiNetworks();
+      if (result.ok && result.networks) {
+        setNetworks(result.networks);
+        setFeedback({ error: false, text: "Last reported network list loaded. It may be out of date." });
+      } else {
+        setNetworks(null);
+        setFeedback({ error: true, text: result.error ?? "Could not read the saved network report." });
+      }
+    });
+  }
+
+  function requestRemoval(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!forgetSsid || forgetSsid !== forgetSsid.trim() || forgetSsid === "all") {
+      setFeedback({ error: true, text: "Enter an exact network name without leading or trailing spaces. The name 'all' cannot be removed individually." });
+      return;
+    }
+    setFeedback(null);
+    setPendingRemoval({ kind: "one", ssid: forgetSsid });
+  }
+
+  function confirmRemoval() {
+    if (!pendingRemoval) return;
+    void run(async () => {
+      const result = pendingRemoval.kind === "all"
+        ? await forgetAllWifiNetworks()
+        : await forgetWifiNetwork(pendingRemoval.ssid);
+      if (result.ok) {
+        setPendingRemoval(null);
+        setFeedback({ error: false, text: "Forget command published. The device has not confirmed it; refresh the report after it processes the command." });
+      } else {
+        setFeedback({ error: true, text: result.error ?? "Could not publish the forget command." });
+      }
+    });
+  }
+
+  return <div className="dashboard-content">
+    <div className="page-heading"><span className="eyebrow">DEVICE SETTINGS</span><h2>Wi-Fi networks</h2><p>Manage networks saved on your ESP32.</p></div>
+    {feedback && <div className={`feedback settings-feedback ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}><Icon name={feedback.error ? "info" : "check"} size={21}/><span>{feedback.text}{feedback.error && feedback.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</span></div>}
+    <div className="settings-grid">
+      <section className="card control-card wifi-card" aria-labelledby="wifi-add-title">
+        <div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="wifi-add-title">Add a network</h3><p>Save a network for the device to use later</p></div></div>
+        <form className="wifi-form" onSubmit={add}>
+          <label htmlFor="wifi-ssid">Network name (SSID)</label>
+          <input id="wifi-ssid" value={ssid} onChange={event => setSsid(event.target.value)} required disabled={busy} autoComplete="off"/>
+          <label htmlFor="wifi-password">Wi-Fi password</label>
+          <input id="wifi-password" type="password" value={password} onChange={event => setPassword(event.target.value)} required disabled={busy} autoComplete="new-password"/>
+          <p>These details are for later; your device won&apos;t check them or switch networks now.</p>
+          <p>Your password passes through the service that connects this app to your device. Use a service you trust and open this page over HTTPS. A secure connection to the service is required.</p>
+          <button className="button primary" disabled={busy} type="submit">Add network</button>
+        </form>
+      </section>
+      <section className="card control-card wifi-card" aria-labelledby="wifi-saved-title">
+        <div className="card-heading"><span className="icon-tile"><Icon name="sensors" size={28}/></span><div><h3 id="wifi-saved-title">Saved networks</h3><p>Last list reported by the ESP32</p></div></div>
+        <div className="wifi-card-body">
+          <p>The broker retains the last report. It may be stale and is not device confirmation.</p>
+          <button className="button subtle" disabled={busy} onClick={loadNetworks}>{networks === null ? "Load saved networks" : "Refresh list"}</button>
+          {networks !== null && (networks.length === 0 ? <p>No networks in the last report.</p> : <ul className="wifi-list">{networks.map((network, index) => <li key={`${index}-${network}`}><span>{network}</span><button type="button" className="button subtle" disabled={busy} onClick={() => { setForgetSsid(network); setPendingRemoval(null); }}>Select for removal</button></li>)}</ul>)}
+        </div>
+      </section>
+      <section className="card control-card wifi-card" aria-labelledby="wifi-forget-title">
+        <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="wifi-forget-title">Forget networks</h3><p>Remove saved Wi-Fi credentials</p></div></div>
+        <div className="wifi-card-body">
+          <p>Removing the last usable network may require the ESP32 setup portal after a restart. The current connection may remain active until then.</p>
+          <form className="wifi-form" onSubmit={requestRemoval}>
+            <label htmlFor="wifi-forget">Network name to forget</label>
+            <input id="wifi-forget" value={forgetSsid} onChange={event => { setForgetSsid(event.target.value); setPendingRemoval(null); }} required disabled={busy} autoComplete="off"/>
+            <div className="wifi-actions"><button className="button subtle" disabled={busy} type="submit">Forget network…</button><button className="button danger" disabled={busy} type="button" onClick={() => { setFeedback(null); setPendingRemoval({ kind: "all" }); }}>Forget all…</button></div>
+          </form>
+          {pendingRemoval && <div className="wifi-confirm" role="group" aria-labelledby="wifi-confirm-title">
+            <strong id="wifi-confirm-title">{pendingRemoval.kind === "all" ? "Forget all saved networks?" : <>Forget &quot;{pendingRemoval.ssid}&quot;?</>}</strong>
+            <p>{pendingRemoval.kind === "all" ? "This removes every saved network. You may need the setup portal to reconnect after restart." : "This removes the saved credentials for this network."}</p>
+            <div className="wifi-actions"><button type="button" className="button danger" disabled={busy} onClick={confirmRemoval}>Confirm removal</button><button type="button" className="button subtle" disabled={busy} onClick={() => setPendingRemoval(null)}>Cancel</button></div>
+          </div>}
+        </div>
+      </section>
+    </div>
+  </div>;
+}

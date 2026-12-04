@@ -69,7 +69,18 @@ Run the MQTT challenge integration tests with Node.js 24:
 - `/dashboard` color, brightness and automatic lighting controls (publish to MQTT through server actions). The automatic lighting slider sends an LDR threshold from 0 to 3995 to `esp32/ldr/threshold`; it does not read the current setting from the device.
 - The automatic lighting mode buttons publish `1` or `0` to `esp32/ldr/enabled`. Enabled lets the sensor control the strip; disabled keeps the strip off. The app cannot confirm the device's current mode. The firmware starts with automatic lighting enabled; signed retained commands may be rejected as stale or replayed, so the setting is not guaranteed to survive a restart.
 - The automatic lighting preview simulates sensor readings and the device's 100-point hysteresis; it assumes automatic lighting is enabled and does not read or control the device.
-- `/settings` settings
+- `/settings` manages the Wi-Fi topics. Add and forget commands are signed and published without retain; the saved list is the broker's last retained report and may be stale or untrusted. Publishing does not confirm that the ESP32 accepted a command or can connect to a network.
+
+Wi-Fi passwords are sent through the MQTT broker (a signature does not encrypt
+them). Use HTTPS for the app, `mqtts://` or `wss://` for the server-to-broker
+connection, TLS for the ESP32-to-broker connection, a trusted broker, and ACLs
+that restrict access to `esp32/wifi/#`. Wi-Fi settings and the saved list require
+command access. The firmware limits signed MQTT messages to 159 bytes, so some
+otherwise valid long SSID/password combinations cannot be sent together.
+New networks require a Wi-Fi password of 8–63 bytes.
+Removing the last usable network can require the device's setup portal after a
+restart. Because the firmware treats `all` specially and trims names, an SSID
+named `all` or with leading/trailing whitespace cannot be forgotten individually.
 
 ## Deploy on Vercel
 
