@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import * as crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -12,16 +13,25 @@ function createHarness() {
   const env = { MQTT_URL: "mqtts://test" };
   let denied = null;
   let report = { payload: '["Home","Guest"]' };
+  let currentReport = { payload: '{"ssid":"Home"}' };
+  let switchResult = "connected";
+  const key = Buffer.alloc(32, 42);
   class Client extends EventEmitter {
     subscribe(topic, options, callback) {
-      assert.equal(topic, "esp32/wifi/saved");
       assert.equal(options.qos, 0);
+      if (topic.startsWith("esp32/wifi/result/") && switchResult === "late-subscription") {
+        setTimeout(() => callback(null, [{ topic, qos: 0 }]), 60);
+        return;
+      }
       setImmediate(() => {
-        if (report.rejected) {
+        const selected = topic === "esp32/wifi/saved" ? report : currentReport;
+        if (topic.startsWith("esp32/wifi/result/")) {
+          callback(null, [{ topic, qos: 0 }]);
+        } else if (selected.rejected) {
           callback(null, [{ topic, qos: 128 }]);
         } else {
           // A retained report can arrive before the subscription callback.
-          this.emit("message", topic, Buffer.from(report.payload));
+          this.emit("message", topic, Buffer.from(selected.payload));
           callback(null, [{ topic, qos: 0 }]);
         }
       });
@@ -29,9 +39,27 @@ function createHarness() {
     async endAsync(force) { this.closed = force; }
   }
   const modules = {
+    "node:crypto": crypto,
     mqtt: { connectAsync: async () => { const client = new Client(); clients.push(client); return client; } },
-    "@/lib/auth": { requireCommandAccess: async () => denied },
-    "@/lib/mqtt-command": { publishMqttCommand: async (topic, value, retain) => published.push({ topic, value, retain }) },
+    "@/lib/auth": { requireCommandAccess: async () => denied, getDeviceKey: async () => Buffer.from(key) },
+    "@/lib/mqtt-command": { publishMqttCommand: async (topic, value, retain) => {
+      published.push({ topic, value, retain });
+      if (topic !== "esp32/wifi/connect" || switchResult === "none") return;
+      const request = JSON.parse(value);
+      const { id } = request;
+      const ssid = Buffer.from(request.ssid, "base64").toString("utf8");
+      const responseTopic = `esp32/wifi/result/${id}`;
+      const resultSsid = switchResult === "connected" ? ssid : "Home";
+      const mac = crypto.createHmac("sha256", key).update(`${responseTopic}|${switchResult}|${resultSsid}`).digest("hex");
+      setImmediate(() => {
+        const client = clients.at(-1);
+        const forged = { status: "connected", ssid, mac: "0".repeat(64) };
+        const retainedMac = crypto.createHmac("sha256", key).update(`${responseTopic}|connected|${ssid}`).digest("hex");
+        client.emit("message", responseTopic, Buffer.from(JSON.stringify(forged)), { retain: false });
+        client.emit("message", responseTopic, Buffer.from(JSON.stringify({ ...forged, mac: retainedMac })), { retain: true });
+        client.emit("message", responseTopic, Buffer.from(JSON.stringify({ status: switchResult, ssid: resultSsid, mac })), { retain: false });
+      });
+    } },
   };
   const source = readFileSync(new URL("../app/settings/actions.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
@@ -39,14 +67,14 @@ function createHarness() {
   }).outputText;
   const exports = {};
   runInNewContext(compiled, {
-    exports, Buffer, setTimeout, clearTimeout, process: { env },
+    exports, Buffer, setTimeout: (callback, delay) => setTimeout(callback, delay === 80000 ? 30 : delay), clearTimeout, process: { env },
     console: { error: () => {} },
     require: name => {
       assert.ok(Object.hasOwn(modules, name), `Unexpected module: ${name}`);
       return modules[name];
     },
   });
-  return { actions: exports, published, clients, env, setDenied: value => { denied = value; }, setReport: value => { report = value; } };
+  return { actions: exports, published, clients, env, setDenied: value => { denied = value; }, setReport: value => { report = value; }, setCurrentReport: value => { currentReport = value; }, setSwitchResult: value => { switchResult = value; } };
 }
 
 test("Wi-Fi commands validate inputs and never retain credentials or removal commands", async () => {
@@ -100,8 +128,43 @@ test("Wi-Fi settings actions require command access", async () => {
   assert.equal((await actions.forgetWifiNetwork("Home")).error, "Login required");
   assert.equal((await actions.forgetAllWifiNetworks()).error, "Login required");
   assert.equal((await actions.getSavedWifiNetworks()).error, "Login required");
+  assert.equal((await actions.getCurrentWifiNetwork()).error, "Login required");
+  assert.equal((await actions.connectWifiNetwork("Home")).error, "Login required");
   assert.equal(published.length, 0);
   assert.equal(clients.length, 0);
+});
+
+test("current network report is validated and switch results are authenticated", async () => {
+  const { actions, published, clients, setCurrentReport, setSwitchResult } = createHarness();
+  assert.equal((await actions.getCurrentWifiNetwork()).current, "Home");
+  setCurrentReport({ payload: '{"ssid":42}' });
+  assert.equal((await actions.getCurrentWifiNetwork()).ok, false);
+  assert.equal((await actions.connectWifiNetwork("")).ok, false);
+  const result = await actions.connectWifiNetwork("Guest");
+  assert.equal(result.ok, true);
+  assert.equal(result.current, "Guest");
+  assert.equal(published[0].topic, "esp32/wifi/connect");
+  assert.equal(published[0].retain, false);
+  assert.match(JSON.parse(published[0].value).id, /^[0-9a-f]{32}$/);
+  assert.equal(clients.at(-1).closed, true);
+  const specialName = 'é;"\\' + "x".repeat(26);
+  assert.equal(Buffer.byteLength(specialName), 31);
+  assert.equal((await actions.connectWifiNetwork(specialName)).current, specialName);
+  assert.equal(Buffer.from(JSON.parse(published[1].value).ssid, "base64").toString(), specialName);
+  setSwitchResult("rolled_back");
+  const rolledBack = await actions.connectWifiNetwork("Guest");
+  assert.equal(rolledBack.ok, false);
+  assert.equal(rolledBack.current, "Home");
+  assert.match(rolledBack.error, /returned/);
+  setSwitchResult("rejected");
+  assert.match((await actions.connectWifiNetwork("Guest")).error, /rejected/);
+  setSwitchResult("none");
+  assert.match((await actions.connectWifiNetwork("Guest")).error, /could not be confirmed/);
+  setSwitchResult("late-subscription");
+  const before = published.length;
+  assert.match((await actions.connectWifiNetwork("Guest")).error, /could not be confirmed/);
+  await new Promise(resolve => setTimeout(resolve, 70));
+  assert.equal(published.length, before);
 });
 
 test("the UI requires a password and confirmation before removing networks", async () => {
@@ -123,7 +186,9 @@ test("the UI requires a password and confirmation before removing networks", asy
   const actions = {
     forgetWifiNetwork: async value => { calls.push(value); return { ok: true }; },
     forgetAllWifiNetworks: async () => { calls.push("all"); return { ok: true }; },
-    getSavedWifiNetworks: async () => ({ ok: true, networks: ["Guest"] }),
+    getSavedWifiNetworks: async () => ({ ok: true, networks: ["Guest", "Home"] }),
+    getCurrentWifiNetwork: async () => ({ ok: true, current: "Guest" }),
+    connectWifiNetwork: async value => { calls.push(`connect:${value}`); return { ok: true, current: value }; },
   };
   const source = readFileSync(new URL("../app/settings/WifiSettings.tsx", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
@@ -177,6 +242,7 @@ test("the UI requires a password and confirmation before removing networks", asy
   button(root, "Load saved networks").props.onClick();
   await new Promise(setImmediate);
   root = render();
+  assert.ok(find(root, node => node.type === "strong" && node.props.children === " (last reported current)"));
   let focused = false;
   find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.ref.current = { focus() { focused = true; } };
   button(root, "Select for removal").props.onClick();
@@ -184,4 +250,16 @@ test("the UI requires a password and confirmation before removing networks", asy
   assert.equal(focused, true);
   assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.value, "Guest");
   assert.deepEqual(calls, ["Home", "all"]);
+  const homeRow = find(root, node => node.type === "li" && find(node, child => child.type === "span" && child.props.children[0] === "Home"));
+  const connect = button(homeRow, "Connect…");
+  connect.props.onClick();
+  root = render();
+  assert.ok(button(root, "Confirm connection"));
+  assert.deepEqual(calls, ["Home", "all"]);
+  button(root, "Confirm connection").props.onClick();
+  await new Promise(setImmediate);
+  root = render();
+  assert.deepEqual(calls, ["Home", "all", "connect:Home"]);
+  const connectedRow = find(root, node => node.type === "li" && find(node, child => child.type === "span" && child.props.children[0] === "Home"));
+  assert.ok(find(connectedRow, node => node.type === "strong" && node.props.children === " (last reported current)"));
 });

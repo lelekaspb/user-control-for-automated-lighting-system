@@ -71,6 +71,14 @@ with the new password, then the old one. Other existing web sessions can view
 pages until they expire, but their old keys cannot authenticate device commands.
 In `AUTH_MODE=open`, update any configured `DEVICE_KEY_HEX` for other clients.
 
+The settings page can switch the ESP32 to a saved Wi-Fi network. The switch is
+temporary: startup still tries saved networks in their existing order. The
+device attempts to return to its previous network if Wi-Fi or MQTT fails. The
+current-network marker uses the broker's last retained report and may be stale.
+Upload firmware supporting `esp32/wifi/connect`, `esp32/wifi/current`, and
+`esp32/wifi/result/<id>`, and allow these topics in the broker ACLs. The app
+waits for a signed device result; a timeout means the result is unknown.
+
 Run the MQTT challenge integration tests with Node.js 24:
 `node --test tests/device-auth.test.mjs`.
 

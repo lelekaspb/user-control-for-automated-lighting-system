@@ -1,10 +1,14 @@
 "use server";
 
 import mqtt, { type MqttClient } from "mqtt";
-import { requireCommandAccess } from "@/lib/auth";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { getDeviceKey, requireCommandAccess } from "@/lib/auth";
 import { publishMqttCommand } from "@/lib/mqtt-command";
 
 const SAVED_TOPIC = "esp32/wifi/saved";
+const CURRENT_TOPIC = "esp32/wifi/current";
+const CONNECT_TOPIC = "esp32/wifi/connect";
+const RESULT_PREFIX = "esp32/wifi/result/";
 const WIFI_CONNECTION_OPTIONS = { connectTimeout: 10000, reconnectPeriod: 0 };
 
 export async function addWifiNetwork(ssid: string, password: string) {
@@ -58,6 +62,155 @@ export async function forgetAllWifiNetworks() {
   } catch {
     console.error("[mqtt] Wi-Fi forget-all publish failed");
     return { ok: false, error: "Could not publish the Wi-Fi command." };
+  }
+}
+
+export async function connectWifiNetwork(ssid: string) {
+  const denied = await requireCommandAccess();
+  if (denied) return denied;
+  if (typeof ssid !== "string" || !ssid || ssid.includes("\0") || Buffer.byteLength(ssid) > 32) {
+    return { ok: false, error: "Invalid network name." };
+  }
+  const url = process.env.MQTT_URL;
+  if (!url) return { ok: false, error: "MQTT is not configured." };
+
+  let client: MqttClient | undefined;
+  let key: Buffer | undefined;
+  try {
+    key = await getDeviceKey();
+    const deviceKey = key;
+    const id = randomBytes(16).toString("hex");
+    const topic = RESULT_PREFIX + id;
+    client = await mqtt.connectAsync(url, {
+      username: process.env.MQTT_USERNAME,
+      password: process.env.MQTT_PASSWORD,
+      ...WIFI_CONNECTION_OPTIONS,
+    });
+    const connectedClient = client;
+    const result = await new Promise<{ status: string; ssid: string }>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => finish(new Error("Wi-Fi switch confirmation timed out.")), 80000);
+      function cleanup() {
+        clearTimeout(timer);
+        connectedClient.removeListener("error", onError);
+        connectedClient.removeListener("message", onMessage);
+      }
+      function finish(error: Error | null, result?: { status: string; ssid: string }) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else if (result) resolve(result);
+      }
+      function onError(error: Error) { finish(error); }
+      function onMessage(messageTopic: string, payload: Buffer, packet: { retain: boolean }) {
+        if (messageTopic !== topic || packet.retain || payload.length > 384) return;
+        try {
+          const value: unknown = JSON.parse(payload.toString("utf8"));
+          if (!value || typeof value !== "object" || !("status" in value) || !("ssid" in value) ||
+              !("mac" in value) || typeof value.status !== "string" || typeof value.ssid !== "string" ||
+              typeof value.mac !== "string" || !/^[0-9a-f]{64}$/.test(value.mac) ||
+              !["connected", "rolled_back", "rejected"].includes(value.status) ||
+              Buffer.byteLength(value.ssid) > 32) return;
+          const expected = createHmac("sha256", deviceKey)
+            .update(`${topic}|${value.status}|${value.ssid}`).digest();
+          if (!timingSafeEqual(expected, Buffer.from(value.mac, "hex"))) return;
+          if (value.status === "connected" && value.ssid !== ssid) return;
+          finish(null, { status: value.status, ssid: value.ssid });
+        } catch {
+          console.error("[mqtt] Invalid Wi-Fi switch result");
+        }
+      }
+      connectedClient.once("error", onError);
+      connectedClient.on("message", onMessage);
+      connectedClient.subscribe(topic, { qos: 0 }, (error, granted) => {
+        if (settled) return;
+        if (error) return onError(error);
+        if (!granted?.some((entry) => entry.topic === topic && entry.qos !== 128)) {
+          return onError(new Error("Wi-Fi switch result subscription was rejected."));
+        }
+        publishMqttCommand(CONNECT_TOPIC, JSON.stringify({ id, ssid: Buffer.from(ssid).toString("base64") }), false, WIFI_CONNECTION_OPTIONS)
+          .catch(onError);
+      });
+    });
+    if (result.status === "connected") return { ok: true, current: result.ssid };
+    if (result.status === "rolled_back") {
+      return { ok: false, current: result.ssid, error: "The switch failed; the device returned to its previous network." };
+    }
+    return { ok: false, current: result.ssid, error: "The device rejected the switch. Refresh the saved network list and try again." };
+  } catch (error) {
+    console.error("[mqtt] Could not confirm Wi-Fi switch", error);
+    return { ok: false, error: "The switch could not be confirmed. The device may still be switching or trying to reconnect." };
+  } finally {
+    key?.fill(0);
+    if (client) await client.endAsync(true);
+  }
+}
+
+export async function getCurrentWifiNetwork() {
+  const denied = await requireCommandAccess();
+  if (denied) return denied;
+  const url = process.env.MQTT_URL;
+  if (!url) return { ok: false, error: "MQTT is not configured." };
+  let client: MqttClient | undefined;
+  try {
+    client = await mqtt.connectAsync(url, {
+      username: process.env.MQTT_USERNAME,
+      password: process.env.MQTT_PASSWORD,
+      ...WIFI_CONNECTION_OPTIONS,
+    });
+    const connectedClient = client;
+    const current = await new Promise<string>((resolve, reject) => {
+      let subscribed = false;
+      let received: string | undefined;
+      const timer = setTimeout(() => finish(new Error("No current network report received.")), 5000);
+      function cleanup() {
+        clearTimeout(timer);
+        connectedClient.removeListener("error", onError);
+        connectedClient.removeListener("message", onMessage);
+      }
+      function finish(error?: Error) {
+        if (error) {
+          cleanup();
+          reject(error);
+        } else if (subscribed && received !== undefined) {
+          cleanup();
+          resolve(received);
+        }
+      }
+      function onError(error: Error) { finish(error); }
+      function onMessage(topic: string, payload: Buffer) {
+        if (topic !== CURRENT_TOPIC) return;
+        try {
+          if (payload.length > 256) throw new Error("Current network report too large.");
+          const value: unknown = JSON.parse(payload.toString("utf8"));
+          if (!value || typeof value !== "object" || !("ssid" in value) ||
+              typeof value.ssid !== "string" || !value.ssid || Buffer.byteLength(value.ssid) > 32) {
+            throw new Error("Invalid current network report.");
+          }
+          received = value.ssid;
+          finish();
+        } catch {
+          finish(new Error("Invalid current network report."));
+        }
+      }
+      connectedClient.once("error", onError);
+      connectedClient.on("message", onMessage);
+      connectedClient.subscribe(CURRENT_TOPIC, { qos: 0 }, (error, granted) => {
+        if (error) return finish(error);
+        if (!granted?.some((entry) => entry.topic === CURRENT_TOPIC && entry.qos !== 128)) {
+          return finish(new Error("Current network subscription was rejected."));
+        }
+        subscribed = true;
+        finish();
+      });
+    });
+    return { ok: true, current };
+  } catch (error) {
+    console.error("[mqtt] Could not read current Wi-Fi network", error);
+    return { ok: false, error: "Could not read the last reported current network." };
+  } finally {
+    if (client) await client.endAsync(true);
   }
 }
 

@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import Icon from "../components/Icon";
-import { addWifiNetwork, forgetAllWifiNetworks, forgetWifiNetwork, getSavedWifiNetworks } from "./actions";
+import { addWifiNetwork, connectWifiNetwork, forgetAllWifiNetworks, forgetWifiNetwork, getCurrentWifiNetwork, getSavedWifiNetworks } from "./actions";
 import AccessPasswordSettings from "./AccessPasswordSettings";
 
 type Feedback = { error: boolean; text: string };
@@ -15,6 +15,8 @@ export default function WifiSettings() {
   const [password, setPassword] = useState("");
   const [forgetSsid, setForgetSsid] = useState("");
   const [networks, setNetworks] = useState<string[] | null>(null);
+  const [currentNetwork, setCurrentNetwork] = useState<string | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<string | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -51,14 +53,30 @@ export default function WifiSettings() {
 
   function loadNetworks() {
     void run(async () => {
-      const result = await getSavedWifiNetworks();
+      const [result, current] = await Promise.all([getSavedWifiNetworks(), getCurrentWifiNetwork()]);
       if (result.ok && result.networks) {
         setNetworks(result.networks);
-        setFeedback({ error: false, text: "Last reported network list loaded. It may be out of date." });
+        setCurrentNetwork(current.ok && current.current ? current.current : null);
+        setFeedback({ error: false, text: current.ok ? "Last reported networks loaded. They may be out of date." : "Network list loaded, but the current network is unavailable." });
       } else {
         setNetworks(null);
+        setCurrentNetwork(null);
         setFeedback({ error: true, text: result.error ?? "Could not read the saved network report." });
       }
+    });
+  }
+
+  function confirmSwitch() {
+    if (!pendingSwitch) return;
+    const target = pendingSwitch;
+    void run(async () => {
+      setPendingSwitch(null);
+      setCurrentNetwork(null);
+      const result = await connectWifiNetwork(target);
+      if (result.current) setCurrentNetwork(result.current);
+      setFeedback(result.ok
+        ? { error: false, text: `The device confirmed connection to ${target}.` }
+        : { error: true, text: result.error ?? "The network switch could not be confirmed." });
     });
   }
 
@@ -122,9 +140,15 @@ export default function WifiSettings() {
       <section className="card control-card wifi-card" aria-labelledby="wifi-saved-title">
         <div className="card-heading"><span className="icon-tile"><Icon name="sensors" size={28}/></span><div><h3 id="wifi-saved-title">Saved networks</h3><p>Last list reported by the ESP32</p></div></div>
         <div className="wifi-card-body">
-          <p>The broker retains the last report. It may be stale and is not device confirmation.</p>
+          <p>The broker retains the last reports; the list and current network may be stale.</p>
           <button className="button subtle" disabled={busy} onClick={loadNetworks}>{networks === null ? "Load saved networks" : "Refresh list"}</button>
-          {networks !== null && (networks.length === 0 ? <p>No networks in the last report.</p> : <ul className="wifi-list">{networks.map((network, index) => <li key={`${index}-${network}`}><span>{network}</span><button type="button" className="button subtle" disabled={busy} onClick={() => { setForgetSsid(network); setPendingRemoval(null); forgetInput.current?.focus(); }}>Select for removal</button></li>)}</ul>)}
+          {currentNetwork && networks && !networks.includes(currentNetwork) && <p>Last reported current network: {currentNetwork} (not in the saved list).</p>}
+          {networks !== null && (networks.length === 0 ? <p>No networks in the last report.</p> : <ul className="wifi-list">{networks.map((network, index) => <li key={`${index}-${network}`}><span>{network}{network === currentNetwork && <strong> (last reported current)</strong>}</span><div className="wifi-actions"><button type="button" className="button subtle" disabled={busy || network === currentNetwork} onClick={() => setPendingSwitch(network)}>Connect…</button><button type="button" className="button subtle" disabled={busy} onClick={() => { setForgetSsid(network); setPendingRemoval(null); forgetInput.current?.focus(); }}>Select for removal</button></div></li>)}</ul>)}
+          {pendingSwitch && <div className="wifi-confirm" role="group" aria-labelledby="wifi-switch-title">
+            <strong id="wifi-switch-title">Connect to &quot;{pendingSwitch}&quot;?</strong>
+            <p>The device will disconnect temporarily and try to return to its previous network if the new connection or MQTT fails. This choice does not change startup order.</p>
+            <div className="wifi-actions"><button type="button" className="button primary" disabled={busy} onClick={confirmSwitch}>Confirm connection</button><button type="button" className="button subtle" disabled={busy} onClick={() => setPendingSwitch(null)}>Cancel</button></div>
+          </div>}
         </div>
       </section>
       <AccessPasswordSettings/>
