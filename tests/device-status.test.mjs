@@ -24,20 +24,31 @@ test("device status is checked only on request, not when publishing light comman
   };
   let checks = 0;
   let result = { ok: true };
+  let deferredCheck;
+  let deferredBrightness;
+  const timers = new Map();
+  let nextTimer = 0;
   const source = readFileSync(new URL("../app/dashboard/LightControls.tsx", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
   const exports = {};
-  runInNewContext(compiled, { exports, require: name => {
+  runInNewContext(compiled, { exports, console: { error() {} },
+    setTimeout(callback, delay) {
+      const id = ++nextTimer;
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    require: name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
     if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
     if (name === "./actions") return {
-      checkDeviceOnline: async () => { checks++; return result; },
+      checkDeviceOnline: async () => { checks++; return deferredCheck ? deferredCheck() : result; },
       getLightingState: async () => ({ ok: false, error: "Not available" }),
-      setBrightness: async () => ({ ok: true }),
+      setBrightness: async () => deferredBrightness ? deferredBrightness() : ({ ok: true }),
     };
     throw new Error(`Unexpected module: ${name}`);
   } });
@@ -74,6 +85,44 @@ test("device status is checked only on request, not when publishing light comman
   assert.equal(checks, 2);
   assert.match(status(root).props.children[1], /^Not confirmed/);
   assert.equal(find(root, node => node.props.role === "alert").props.children[0], result.error);
+
+  let resolveCheck;
+  deferredCheck = () => new Promise(resolve => { resolveCheck = resolve; });
+  button(root, "Check device").props.onClick();
+  root = render();
+  assert.match(status(root).props.children[1], /Checking device/);
+  assert.equal(button(root, "Check device").props.disabled, true);
+  assert.equal(timers.size, 1);
+  const timer = [...timers.values()][0];
+  assert.equal(timer.delay, 15000);
+  timer.callback();
+  await new Promise(setImmediate);
+  root = render();
+  assert.match(status(root).props.children[1], /^Not confirmed/);
+  assert.match(find(root, node => node.props.role === "alert").props.children[0], /powered on.*Wi-Fi/);
+  assert.equal(button(root, "Check device").props.disabled, false);
+  assert.equal(timers.size, 0);
+  resolveCheck({ ok: true });
+  await new Promise(setImmediate);
+  root = render();
+  assert.match(status(root).props.children[1], /^Not confirmed/);
+  deferredCheck = undefined;
+  result = { ok: true };
+  button(root, "Check device").props.onClick();
+  await new Promise(setImmediate);
+  root = render();
+  assert.match(status(root).props.children[1], /^Online at last check/);
+  let resolveBrightness;
+  deferredBrightness = () => new Promise(resolve => { resolveBrightness = resolve; });
+  button(root, "Apply brightness").props.onClick();
+  root = render();
+  const checksBefore = checks;
+  assert.equal(button(root, "Check device").props.disabled, false);
+  button(root, "Check device").props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(checks, checksBefore + 1);
+  resolveBrightness({ ok: true });
+  await new Promise(setImmediate);
 });
 
 test("lighting settings load from the device without overwriting edits made while waiting", async () => {

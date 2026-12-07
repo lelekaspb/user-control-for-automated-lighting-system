@@ -8,6 +8,8 @@ import { simulateLightsOn } from "./thresholdSimulation";
 
 type Connection = "unchecked" | "checking" | "connected" | "unknown";
 type LightingState = { color: string; brightness: number; brightnessRaw: number; threshold: number };
+const CONNECTION_TIMEOUT_MS = 15000;
+const CONNECTION_UNAVAILABLE = "Could not confirm the device connection. Check that the ESP32 is powered on and connected to Wi-Fi. The lighting service may also be unavailable.";
 
 type BatteryReading = {
   timestamp: number | null;
@@ -89,6 +91,7 @@ export default function LightControls() {
   const [loadingSettings, setLoadingSettings] = useState(true);
   const colorInput = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
+  const checkingConnection = useRef(false);
   const settingsRequest = useRef(0);
   const settingsMounted = useRef(false);
   const editVersions = useRef({ color: 0, brightness: 0, threshold: 0 });
@@ -216,22 +219,34 @@ export default function LightControls() {
     setPreviewLightsOn(previous => simulateLightsOn(previous, value, ldrThreshold));
   }
   async function recheck() {
-    if (busy.current) return;
-    busy.current = true;
-    setSending(true);
+    if (checkingConnection.current) return;
+    checkingConnection.current = true;
     setConnection("checking");
     setConnectionError(null);
     setCheckedAt(null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = await checkDeviceOnline();
+      const result = await Promise.race([
+        checkDeviceOnline(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Device connection check timed out")), CONNECTION_TIMEOUT_MS);
+        }),
+      ]);
       setConnection(result.ok ? "connected" : "unknown");
-      setConnectionError(result.ok ? null : result.error ?? "Could not check the device connection.");
-    } catch { setConnection("unknown"); setConnectionError("Unable to check the device connection. Please retry."); }
-    finally { setCheckedAt(new Date().toLocaleTimeString()); busy.current = false; setSending(false); }
+      setConnectionError(result.ok ? null : result.error ?? CONNECTION_UNAVAILABLE);
+    } catch (error) {
+      console.error("Device connection check failed", error);
+      setConnection("unknown");
+      setConnectionError(CONNECTION_UNAVAILABLE);
+    } finally {
+      clearTimeout(timer);
+      setCheckedAt(new Date().toLocaleTimeString());
+      checkingConnection.current = false;
+    }
   }
   return <div className="dashboard-content">
     <div className="page-heading"><div><span className="eyebrow">LIGHTING CONTROL</span><h2>Dashboard</h2><p>Make your balcony feel just right.</p></div></div>
-    <section className="card connection-card" aria-labelledby="connection-title"><div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="connection-title">Device connection</h3><p>Check whether your ESP32 is reachable</p></div></div><div className="connection-actions"><span className={`connection-badge ${connection}`} role="status"><span/>{connection === "connected" ? `Online at last check${checkedAt ? ` · ${checkedAt}` : ""}` : connection === "checking" ? "Checking device…" : connection === "unchecked" ? "Not checked" : `Not confirmed${checkedAt ? ` · ${checkedAt}` : ""}`}</span><button className="button subtle" disabled={sending || connection === "checking"} onClick={() => void recheck()}><Icon name="sync" size={17}/>Check device</button></div>{connectionError && <p className="connection-error" role="alert">{connectionError}{connectionError === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}<p className="connection-note">Checks only when requested. A verified response confirms the ESP32 was reachable over Wi-Fi through the lighting service at that moment; it does not confirm that a light command was applied.</p></section>
+    <section className="card connection-card" aria-labelledby="connection-title"><div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="connection-title">Device connection</h3><p>Check whether your ESP32 is reachable</p></div></div><div className="connection-actions"><span className={`connection-badge ${connection}`} role="status"><span/>{connection === "connected" ? `Online at last check${checkedAt ? ` · ${checkedAt}` : ""}` : connection === "checking" ? "Checking device (up to 15 seconds)…" : connection === "unchecked" ? "Not checked" : `Not confirmed${checkedAt ? ` · ${checkedAt}` : ""}`}</span><button className="button subtle" disabled={connection === "checking"} onClick={() => void recheck()}><Icon name="sync" size={17}/>Check device</button></div>{connectionError && <p className="connection-error" role="alert">{connectionError}{connectionError === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}<p className="connection-note">Checks only when requested. A verified response confirms the ESP32 was reachable over Wi-Fi through the lighting service at that moment; it does not confirm that a light command was applied.</p></section>
     <section className="card connection-card" aria-labelledby="device-settings-title">
       <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="device-settings-title">Device settings</h3><p>Authenticated snapshot from the ESP32</p></div></div>
       <div className="connection-actions"><button className="button subtle" disabled={loadingSettings} onClick={requestSettingsRefresh}><Icon name="sync" size={17}/>{loadingSettings ? "Reading…" : "Refresh settings"}</button></div>

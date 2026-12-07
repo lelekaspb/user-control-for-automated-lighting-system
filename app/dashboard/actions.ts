@@ -21,7 +21,7 @@ export async function checkDeviceOnline() {
     return { ok: true };
   } catch (error) {
     console.error("[mqtt] device connection check failed", error);
-    return { ok: false, error: "Could not reach the device. It may be offline, or the connection to the service may have failed." };
+    return { ok: false, error: "Could not reach the device. Check that the ESP32 is powered on and connected to Wi-Fi. The lighting service may also be unavailable." };
   } finally {
     key.fill(0);
   }

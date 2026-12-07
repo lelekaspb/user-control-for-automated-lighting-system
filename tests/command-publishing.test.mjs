@@ -68,6 +68,17 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
   assert.equal((await exports.checkDeviceOnline()).ok, true);
   modules["@/lib/device-auth"].verifyDeviceKey = async () => false;
   assert.equal((await exports.checkDeviceOnline()).ok, false);
+  modules["@/lib/device-auth"].verifyDeviceKey = async () => { throw new Error("Device did not respond"); };
+  const originalError = console.error;
+  let unavailable;
+  try {
+    console.error = () => {};
+    unavailable = await exports.checkDeviceOnline();
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(unavailable.ok, false);
+  assert.match(unavailable.error, /powered on.*Wi-Fi/);
   env.MQTT_URL = "mqtts://test";
   assert.equal((await wifiExports.addWifiNetwork("Home", "password")).ok, true);
   assert.equal((await wifiExports.forgetWifiNetwork("Home")).ok, true);
