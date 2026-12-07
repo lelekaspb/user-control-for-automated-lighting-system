@@ -9,6 +9,7 @@ test("device status is checked only on request, not when publishing light comman
   const states = [];
   let stateIndex = 0;
   const react = {
+    useCallback(callback) { return callback; },
     useState(initial) {
       const index = stateIndex++;
       if (!(index in states)) states[index] = initial;
@@ -35,6 +36,7 @@ test("device status is checked only on request, not when publishing light comman
     if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
     if (name === "./actions") return {
       checkDeviceOnline: async () => { checks++; return result; },
+      getLightingState: async () => ({ ok: false, error: "Not available" }),
       setBrightness: async () => ({ ok: true }),
     };
     throw new Error(`Unexpected module: ${name}`);
@@ -72,4 +74,74 @@ test("device status is checked only on request, not when publishing light comman
   assert.equal(checks, 2);
   assert.match(status(root).props.children[1], /^Not confirmed/);
   assert.equal(find(root, node => node.props.role === "alert").props.children[0], result.error);
+});
+
+test("lighting settings load from the device without overwriting edits made while waiting", async () => {
+  const states = [];
+  const effects = [];
+  let stateIndex = 0;
+  const react = {
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], value => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
+    },
+    useRef(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = { current: initial };
+      return states[index];
+    },
+    useCallback(callback) { return callback; },
+    useEffect(effect) { effects.push(effect); },
+  };
+  const pending = [];
+  const source = readFileSync(new URL("../app/dashboard/LightControls.tsx", import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports, require: name => {
+    if (name === "react") return react;
+    if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
+    if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
+    if (name === "./actions") return { getLightingState: () => new Promise(resolve => pending.push(resolve)) };
+    throw new Error(`Unexpected module: ${name}`);
+  } });
+  function render() { stateIndex = 0; effects.length = 0; return exports.default(); }
+  function find(node, predicate) {
+    if (Array.isArray(node)) return node.map(child => find(child, predicate)).find(Boolean);
+    if (!node?.props) return null;
+    if (predicate(node)) return node;
+    return find(node.props.children, predicate);
+  }
+  const input = (root, id) => find(root, node => node.type === "input" && node.props.id === id);
+  let root = render();
+  const cleanup = effects[0]();
+  assert.equal(pending.length, 1);
+  input(root, "brightness").props.onChange({ target: { value: "75" } });
+  input(root, "ldr-threshold").props.onChange({ target: { value: "300" } });
+  pending.shift()({ ok: true, state: { color: "#123456", brightness: 25, brightnessRaw: 64, threshold: 150 } });
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(input(root, "light-color").props.value, "#123456");
+  assert.equal(input(root, "brightness").props.value, 75);
+  assert.equal(input(root, "ldr-threshold").props.value, 300);
+  const refresh = find(root, node => node.type === "button" &&
+    Array.isArray(node.props.children) && node.props.children.includes("Refresh settings"));
+  refresh.props.onClick();
+  pending.shift()({ ok: true, state: { color: "#abcdef", brightness: 50, brightnessRaw: 128, threshold: 250 } });
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(input(root, "light-color").props.value, "#abcdef");
+  assert.equal(input(root, "brightness").props.value, 50);
+  assert.equal(input(root, "ldr-threshold").props.value, 250);
+  find(root, node => node.type === "button" && Array.isArray(node.props.children) &&
+    node.props.children.includes("Refresh settings")).props.onClick();
+  pending.shift()({ ok: false, error: "Device unavailable" });
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(find(root, node => node.props.role === "alert").props.children, "Device unavailable");
+  assert.equal(input(root, "brightness").props.value, 50);
+  cleanup();
 });

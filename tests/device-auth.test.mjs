@@ -3,7 +3,7 @@ import { createHmac, pbkdf2Sync } from "node:crypto";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { test } from "node:test";
-import { authenticateDevice, verifyDeviceKey } from "../lib/device-auth.ts";
+import { authenticateDevice, readLightingState, verifyDeviceKey } from "../lib/device-auth.ts";
 
 const salt = "0123456789abcdef0123456789abcdef";
 const password = "test-access-password";
@@ -56,10 +56,20 @@ test("MQTT device challenge verifies the password and rejects invalid responses"
           const topicLength = body.readUInt16BE(0);
           const topic = body.subarray(2, 2 + topicLength).toString();
           const request = body.subarray(2 + topicLength).toString();
-          assert.equal(topic, "esp32/auth/request");
+          assert.ok(topic === "esp32/auth/request" || topic === "esp32/state/request");
           assert.match(request, /^[0-9a-f]{32}\|[0-9a-f]{64}$/);
           requests.push(request);
           const id = request.slice(0, 32);
+          if (topic === "esp32/state/request") {
+            const values = response === "out-of-range" ? "256,128,1|128|220" : "255,128,1|128|220";
+            const mac = createHmac("sha256", key).update(`state|${request}|${values}`).digest("hex");
+            const state = response === "tampered" ? `0,128,1|128|220|${mac}` : `${values}|${mac}`;
+            if (response === "retained-first") {
+              socket.write(publish(`esp32/state/response/${id}`, "invalid", true));
+            }
+            socket.write(publish(`esp32/state/response/${id}`, state));
+            continue;
+          }
           const mac = createHmac("sha256", key).update(`login|${request}`).digest("hex");
           const result = response === "malformed" ? "invalid" : `${salt}|${mac}`;
           if (response === "retained-first") {
@@ -93,6 +103,15 @@ test("MQTT device challenge verifies the password and rejects invalid responses"
       response = "retained-first";
       assert.deepEqual(await authenticateDevice(password), key);
       assert.equal(await verifyDeviceKey(key), true);
+    });
+    await t.test("lighting state is verified and converted without losing raw brightness", async () => {
+      response = "retained-first";
+      assert.deepEqual(await readLightingState(key), { color: "#ff8001", brightness: 50, brightnessRaw: 128, threshold: 220 });
+      await assert.rejects(readLightingState(Buffer.alloc(32)), /authentication failed/);
+      response = "tampered";
+      await assert.rejects(readLightingState(key), /authentication failed/);
+      response = "out-of-range";
+      await assert.rejects(readLightingState(key), /Invalid lighting state values/);
     });
     assert.equal(new Set(requests).size, requests.length);
     assert.ok(requests.every((request) => !request.includes(password)));

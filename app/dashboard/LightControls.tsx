@@ -1,12 +1,76 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Icon from "../components/Icon";
 import Link from "next/link";
-import { checkDeviceOnline, setBrightness, setColor, setLdrEnabled, setLdrThreshold } from "./actions";
+import { checkDeviceOnline, getBatteryStatus, getLightingState, setBrightness, setColor, setLdrEnabled, setLdrThreshold } from "./actions";
 import { simulateLightsOn } from "./thresholdSimulation";
 
 type Connection = "unchecked" | "checking" | "connected" | "unknown";
+type LightingState = { color: string; brightness: number; brightnessRaw: number; threshold: number };
+
+type BatteryReading = {
+  timestamp: number | null;
+  stale: boolean;
+} & ({ status: "low_voltage" } | {
+  status: "measured";
+  voltage: number;
+  percent: number;
+  currentMa: number;
+});
+
+function BatteryStatus() {
+  const [reading, setReading] = useState<BatteryReading | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const result = await getBatteryStatus();
+        if (!active) return;
+        if (result.ok && result.status === "low_voltage") {
+          setReading({ status: "low_voltage", timestamp: result.timestamp, stale: result.stale });
+          setError(null);
+        } else if (result.ok && result.status === "measured") {
+          setReading({
+            status: "measured",
+            voltage: result.voltage, percent: result.percent, currentMa: result.currentMa,
+            timestamp: result.timestamp, stale: result.stale,
+          });
+          setError(null);
+        } else {
+          setReading(null);
+          setError(result.error ?? "Battery report unavailable.");
+        }
+      } catch {
+        if (!active) return;
+        setReading(null);
+        setError("Could not read the battery report.");
+      } finally {
+        if (active) timer = setTimeout(refresh, 60000);
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
+
+  return <section className="card control-card battery-card" aria-labelledby="battery-title">
+    <div className="card-heading"><span className="icon-tile"><Icon name="battery" size={28}/></span><div><h3 id="battery-title">Battery</h3><p>Last report from the ESP32</p></div></div>
+    <div className="battery-content" role="status">
+      {error ? <p className="battery-error">{error}</p> : !reading ? <p>Loading battery report…</p> : <>
+        {reading.status === "low_voltage" ? <p className="battery-error">Last report: battery not detected or voltage below 2.5 V — check battery and wiring.</p> : <div className="battery-values">
+          <div><span>Estimated charge</span><strong>{reading.percent}%</strong></div>
+          <div><span>Voltage</span><strong>{reading.voltage.toFixed(2)} V</strong></div>
+          <div><span>Current</span><strong>{reading.currentMa.toFixed(1)} mA</strong></div>
+        </div>}
+        <p>{reading.stale ? "Report is stale or its timestamp is unavailable." : "Report was recent at the last check."} {reading.timestamp !== null && <>Measured: {new Date(reading.timestamp * 1000).toLocaleString()}.</>}</p>
+        <p>Charge is a voltage-based estimate, not a safety monitor. The retained report does not confirm the device is online.</p>
+      </>}
+    </div>
+  </section>;
+}
 
 export default function LightControls() {
   const [color, setColorValue] = useState("#ffffff");
@@ -20,10 +84,60 @@ export default function LightControls() {
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [automationMessage, setAutomationMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [deviceSettings, setDeviceSettings] = useState<LightingState | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [loadingSettings, setLoadingSettings] = useState(true);
   const colorInput = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
+  const settingsRequest = useRef(0);
+  const settingsMounted = useRef(false);
+  const editVersions = useRef({ color: 0, brightness: 0, threshold: 0 });
+  const previewAmbientRef = useRef(100);
   const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   const daylight = previewAmbient / 4095;
+
+  const refreshSettings = useCallback(async () => {
+    const request = ++settingsRequest.current;
+    const versions = { ...editVersions.current };
+    try {
+      const result = await getLightingState();
+      if (!settingsMounted.current || request !== settingsRequest.current) return;
+      if (!result.ok || !result.state) {
+        setDeviceSettings(null);
+        setSettingsError(result.error ?? "Could not read device settings.");
+        return;
+      }
+      const state = result.state;
+      setDeviceSettings(state);
+      if (editVersions.current.color === versions.color) setColorValue(state.color);
+      if (editVersions.current.brightness === versions.brightness) setBrightnessValue(state.brightness);
+      if (editVersions.current.threshold === versions.threshold) {
+        setLdrThresholdValue(state.threshold);
+        setPreviewLightsOn(previous => simulateLightsOn(previous, previewAmbientRef.current, state.threshold));
+      }
+    } catch {
+      if (!settingsMounted.current || request !== settingsRequest.current) return;
+      setDeviceSettings(null);
+      setSettingsError("Could not read device settings.");
+    } finally {
+      if (settingsMounted.current && request === settingsRequest.current) setLoadingSettings(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    settingsMounted.current = true;
+    const requestRef = settingsRequest;
+    // The state updates occur after the device request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshSettings();
+    return () => { settingsMounted.current = false; requestRef.current++; };
+  }, [refreshSettings]);
+
+  function requestSettingsRefresh() {
+    setLoadingSettings(true);
+    setSettingsError(null);
+    void refreshSettings();
+  }
 
   // Preserve the original native change listener: publish a committed colour
   // selection, while React onChange updates the local preview and RGB values.
@@ -33,6 +147,7 @@ export default function LightControls() {
     const send = async () => {
       if (busy.current) return;
       busy.current = true;
+      editVersions.current.color++;
       const selectedColor = input.value;
       setColorValue(selectedColor);
       setSending(true);
@@ -51,6 +166,7 @@ export default function LightControls() {
   async function applyBrightness() {
     if (busy.current) return;
     busy.current = true;
+    editVersions.current.brightness++;
     setSending(true);
     setMessage(null);
     try {
@@ -63,6 +179,7 @@ export default function LightControls() {
   async function applyLdrThreshold() {
     if (busy.current) return;
     busy.current = true;
+    editVersions.current.threshold++;
     setSending(true);
     setMessage(null);
     try {
@@ -89,10 +206,12 @@ export default function LightControls() {
     } finally { busy.current = false; setSending(false); }
   }
   function changeThreshold(value: number) {
+    editVersions.current.threshold++;
     setLdrThresholdValue(value);
     setPreviewLightsOn(previous => simulateLightsOn(previous, previewAmbient, value));
   }
   function changePreviewAmbient(value: number) {
+    previewAmbientRef.current = value;
     setPreviewAmbient(value);
     setPreviewLightsOn(previous => simulateLightsOn(previous, value, ldrThreshold));
   }
@@ -113,10 +232,17 @@ export default function LightControls() {
   return <div className="dashboard-content">
     <div className="page-heading"><div><span className="eyebrow">LIGHTING CONTROL</span><h2>Dashboard</h2><p>Make your balcony feel just right.</p></div></div>
     <section className="card connection-card" aria-labelledby="connection-title"><div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="connection-title">Device connection</h3><p>Check whether your ESP32 is reachable</p></div></div><div className="connection-actions"><span className={`connection-badge ${connection}`} role="status"><span/>{connection === "connected" ? `Online at last check${checkedAt ? ` · ${checkedAt}` : ""}` : connection === "checking" ? "Checking device…" : connection === "unchecked" ? "Not checked" : `Not confirmed${checkedAt ? ` · ${checkedAt}` : ""}`}</span><button className="button subtle" disabled={sending || connection === "checking"} onClick={() => void recheck()}><Icon name="sync" size={17}/>Check device</button></div>{connectionError && <p className="connection-error" role="alert">{connectionError}{connectionError === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}<p className="connection-note">Checks only when requested. A verified response confirms the ESP32 was reachable over Wi-Fi through the lighting service at that moment; it does not confirm that a light command was applied.</p></section>
+    <section className="card connection-card" aria-labelledby="device-settings-title">
+      <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="device-settings-title">Device settings</h3><p>Authenticated snapshot from the ESP32</p></div></div>
+      <div className="connection-actions"><button className="button subtle" disabled={loadingSettings} onClick={requestSettingsRefresh}><Icon name="sync" size={17}/>{loadingSettings ? "Reading…" : "Refresh settings"}</button></div>
+      {settingsError ? <p className="connection-error" role="alert">{settingsError}</p> : deviceSettings ? <p className="connection-note" role="status">Last verified: colour {deviceSettings.color.toUpperCase()}, brightness {deviceSettings.brightnessRaw}/255 (about {deviceSettings.brightness}%), dark threshold {deviceSettings.threshold}.</p> : <p className="connection-note" role="status">Reading device settings…</p>}
+      <p className="connection-note">Controls are selections; the snapshot is from the last read and does not confirm later commands. Refresh to read the device again.</p>
+    </section>
     <div className="controls-grid">
       <div className="controls-column">
-      <section className="card control-card" aria-labelledby="color-title"><div className="card-heading"><span className="icon-tile"><Icon name="palette" size={28}/></span><div><h3 id="color-title">Color Control</h3><p>Choose the light colour (RGB)</p></div></div><div className="color-preview" style={{ background: color }}><span className="preview-label">Selected colour</span></div><div className="color-picker-row"><label className="picker-label" htmlFor="light-color">Choose colour<span>Published when your selection is confirmed</span></label><div className="color-input-wrap"><input ref={colorInput} id="light-color" type="color" value={color} disabled={sending} onChange={e => setColorValue(e.target.value)}/><code>{color.toUpperCase()}</code></div></div><div className="rgb-values" aria-live="polite">{["R", "G", "B"].map((label, i) => <div key={label}><span>{label}</span><output>{rgb[i]}</output></div>)}</div></section>
-      <section className="card control-card brightness-card" aria-labelledby="brightness-title"><div className="card-heading"><span className="icon-tile"><Icon name="sun" size={29}/></span><div><h3 id="brightness-title">Brightness Control</h3><p>Adjust overall light brightness</p></div></div><div className="brightness-display"><span className="sun-halo"><Icon name="sun" size={38}/></span><output htmlFor="brightness">{brightness}<small>%</small></output><span>Selected brightness</span></div><div className="range-block"><input id="brightness" aria-label="Light brightness" type="range" min="0" max="100" value={brightness} disabled={sending} onChange={e => setBrightnessValue(Number(e.target.value))} style={{ "--range-progress": `${brightness}%` } as CSSProperties}/><div className="range-labels"><span>0%</span><span>100%</span></div></div><button className="button primary apply-button" disabled={sending} onClick={() => void applyBrightness()}><Icon name="check" size={20}/>{sending ? "Sending…" : "Apply brightness"}</button><p className="control-note">Move the slider, then apply to send your selection.</p></section>
+      <section className="card control-card" aria-labelledby="color-title"><div className="card-heading"><span className="icon-tile"><Icon name="palette" size={28}/></span><div><h3 id="color-title">Color Control</h3><p>Choose the light colour (RGB)</p></div></div><div className="color-preview" style={{ background: color }}><span className="preview-label">Selected colour</span></div><div className="color-picker-row"><label className="picker-label" htmlFor="light-color">Choose colour<span>Published when your selection is confirmed</span></label><div className="color-input-wrap"><input ref={colorInput} id="light-color" type="color" value={color} disabled={sending} onChange={e => { editVersions.current.color++; setColorValue(e.target.value); }}/><code>{color.toUpperCase()}</code></div></div><div className="rgb-values" aria-live="polite">{["R", "G", "B"].map((label, i) => <div key={label}><span>{label}</span><output>{rgb[i]}</output></div>)}</div></section>
+      <section className="card control-card brightness-card" aria-labelledby="brightness-title"><div className="card-heading"><span className="icon-tile"><Icon name="sun" size={29}/></span><div><h3 id="brightness-title">Brightness Control</h3><p>Adjust overall light brightness</p></div></div><div className="brightness-display"><span className="sun-halo"><Icon name="sun" size={38}/></span><output htmlFor="brightness">{brightness}<small>%</small></output><span>Selected brightness</span></div><div className="range-block"><input id="brightness" aria-label="Light brightness" type="range" min="0" max="100" value={brightness} disabled={sending} onChange={e => { editVersions.current.brightness++; setBrightnessValue(Number(e.target.value)); }} style={{ "--range-progress": `${brightness}%` } as CSSProperties}/><div className="range-labels"><span>0%</span><span>100%</span></div></div><button className="button primary apply-button" disabled={sending} onClick={() => void applyBrightness()}><Icon name="check" size={20}/>{sending ? "Sending…" : "Apply brightness"}</button><p className="control-note">Move the slider, then apply to send your selection.</p></section>
+      <BatteryStatus/>
       </div>
       <div className="controls-column">
       <section className="card control-card" aria-labelledby="ldr-threshold-title">
@@ -163,7 +289,7 @@ export default function LightControls() {
           </div>
           <button className="button primary apply-button" disabled={sending} onClick={() => void applyLdrThreshold()}><Icon name="check" size={20}/>{sending ? "Sending…" : "Apply setting"}</button>
           <p className="control-note">The lights turn off at a slightly brighter level to prevent flickering. Automatic lighting must be enabled.</p>
-          <p className="control-note">This selection is not read from the device and may differ from its current setting.</p>
+          <p className="control-note">This selection may differ from the last verified device setting after editing.</p>
           <details className="threshold-details">
             <summary>Advanced details</summary>
             <p>Selected sensor threshold: <output htmlFor="ldr-threshold">{ldrThreshold}</output> (0–3995). The lights turn off above {ldrThreshold + 100}.</p>

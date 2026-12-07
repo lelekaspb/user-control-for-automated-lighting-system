@@ -1,7 +1,8 @@
 "use server";
 
-import { getDeviceKey, requireCommandAccess } from "@/lib/auth";
-import { verifyDeviceKey } from "@/lib/device-auth";
+import mqtt, { type MqttClient } from "mqtt";
+import { getAuthMode, getDeviceKey, isLoggedIn, LOGIN_REQUIRED, requireCommandAccess } from "@/lib/auth";
+import { readLightingState, verifyDeviceKey } from "@/lib/device-auth";
 import { publishMqttCommand } from "@/lib/mqtt-command";
 
 export async function checkDeviceOnline() {
@@ -21,6 +22,24 @@ export async function checkDeviceOnline() {
   } catch (error) {
     console.error("[mqtt] device connection check failed", error);
     return { ok: false, error: "Could not reach the device. It may be offline, or the connection to the service may have failed." };
+  } finally {
+    key.fill(0);
+  }
+}
+
+export async function getLightingState() {
+  let key: Buffer;
+  try {
+    key = await getDeviceKey();
+  } catch {
+    return { ok: false, error: "Log in to read device settings." };
+  }
+  try {
+    const state = await readLightingState(key);
+    return { ok: true, state };
+  } catch (error) {
+    console.error("[mqtt] Could not read lighting state", error);
+    return { ok: false, error: "Could not verify device settings. Check the device connection and firmware." };
   } finally {
     key.fill(0);
   }
@@ -83,5 +102,91 @@ export async function setLdrEnabled(enabled: boolean) {
   } catch (err) {
     console.error("[mqtt] automatic lighting publish failed", err);
     return { ok: false, error: "Could not reach the broker" };
+  }
+}
+
+const BATTERY_TOPIC = "esp32/battery";
+export async function getBatteryStatus() {
+  if (getAuthMode() === "protect-all" && !(await isLoggedIn())) {
+    return { ok: false, error: LOGIN_REQUIRED };
+  }
+  const url = process.env.MQTT_URL;
+  if (!url) return { ok: false, error: "MQTT is not configured." };
+
+  let client: MqttClient | undefined;
+  try {
+    client = await mqtt.connectAsync(url, {
+      username: process.env.MQTT_USERNAME,
+      password: process.env.MQTT_PASSWORD,
+      connectTimeout: 10000,
+      reconnectPeriod: 0,
+    });
+    const connectedClient = client;
+    const payload = await new Promise<string>((resolve, reject) => {
+      let subscribed = false;
+      let received: string | undefined;
+      const timer = setTimeout(() => finish(new Error("No battery report received.")), 5000);
+      function cleanup() {
+        clearTimeout(timer);
+        connectedClient.removeListener("error", onError);
+        connectedClient.removeListener("message", onMessage);
+      }
+      function finish(error?: Error) {
+        if (error) {
+          cleanup();
+          reject(error);
+        } else if (subscribed && received !== undefined) {
+          cleanup();
+          resolve(received);
+        }
+      }
+      function onError(error: Error) { finish(error); }
+      function onMessage(topic: string, message: Buffer) {
+        if (topic !== BATTERY_TOPIC) return;
+        if (message.length > 256) return finish(new Error("Battery report too large."));
+        received = message.toString("utf8");
+        finish();
+      }
+      connectedClient.once("error", onError);
+      connectedClient.on("message", onMessage);
+      connectedClient.subscribe(BATTERY_TOPIC, { qos: 0 }, (error, granted) => {
+        if (error) return finish(error);
+        if (!granted?.some(entry => entry.topic === BATTERY_TOPIC && entry.qos !== 128)) {
+          return finish(new Error("Battery report subscription was rejected."));
+        }
+        subscribed = true;
+        finish();
+      });
+    });
+    const value: unknown = JSON.parse(payload);
+    if (typeof value !== "object" || value === null) throw new Error("Invalid report");
+    const timestamp = "timestamp" in value ? value.timestamp : null;
+    if (timestamp !== null && (typeof timestamp !== "number" ||
+        !Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > 253402300799)) {
+      throw new Error("Invalid report timestamp");
+    }
+    const ageMs = timestamp === null ? null : Date.now() - timestamp * 1000;
+    const stale = ageMs === null || ageMs > 120000 || ageMs < -60000;
+    if ("status" in value && value.status !== "low_voltage" && value.status !== "measured") {
+      throw new Error("Invalid battery status");
+    }
+    if ("status" in value && value.status === "low_voltage") {
+      return { ok: true, status: "low_voltage" as const, timestamp, stale };
+    }
+    if (!("voltage" in value) || !("percent" in value) || !("current_mA" in value) ||
+        typeof value.voltage !== "number" || !Number.isFinite(value.voltage) || value.voltage < 0 ||
+        typeof value.percent !== "number" || !Number.isInteger(value.percent) || value.percent < 0 || value.percent > 100 ||
+        typeof value.current_mA !== "number" || !Number.isFinite(value.current_mA)) {
+      throw new Error("Invalid report");
+    }
+    if (value.voltage < 2.5) {
+      return { ok: true, status: "low_voltage" as const, timestamp, stale };
+    }
+    return { ok: true, status: "measured" as const, voltage: value.voltage, percent: value.percent, currentMa: value.current_mA, timestamp, stale };
+  } catch (error) {
+    console.error("[mqtt] Could not read battery status", error);
+    return { ok: false, error: "Could not read a battery report. Check the device and broker connection." };
+  } finally {
+    if (client) await client.endAsync(true);
   }
 }
