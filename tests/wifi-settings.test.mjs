@@ -83,8 +83,7 @@ test("Wi-Fi commands validate inputs and never retain credentials or removal com
   assert.equal(published[0].topic, "esp32/wifi/add");
   assert.equal(published[0].value, JSON.stringify({ ssid: "Home", pass: "password;123" }));
   assert.equal(published[0].retain, false);
-  assert.equal((await actions.addWifiNetwork("Home", "")).ok, true);
-  assert.equal(published[1].value, JSON.stringify({ ssid: "Home", pass: "" }));
+  assert.equal((await actions.addWifiNetwork("Home", "")).ok, false);
   assert.equal((await actions.addWifiNetwork("Home", "1234567")).ok, false);
   assert.equal((await actions.addWifiNetwork("Home", "12345678")).ok, true);
   assert.equal((await actions.addWifiNetwork("Home", "a".repeat(64))).ok, false);
@@ -97,12 +96,12 @@ test("Wi-Fi commands validate inputs and never retain credentials or removal com
   assert.equal((await actions.forgetWifiNetwork(" Home ")).ok, false);
   assert.equal((await actions.forgetWifiNetwork("Home")).ok, true);
   assert.equal((await actions.forgetAllWifiNetworks()).ok, true);
-  assert.equal(published.length, 6);
-  assert.equal(published[4].topic, "esp32/wifi/forget");
-  assert.equal(published[4].value, "Home");
+  assert.equal(published.length, 5);
+  assert.equal(published[3].topic, "esp32/wifi/forget");
+  assert.equal(published[3].value, "Home");
+  assert.equal(published[3].retain, false);
+  assert.equal(published[4].value, "all");
   assert.equal(published[4].retain, false);
-  assert.equal(published[5].value, "all");
-  assert.equal(published[5].retain, false);
 });
 
 test("Wi-Fi add respects the signed payload limit after JSON escaping", async () => {
@@ -178,7 +177,7 @@ test("current network report is validated and switch results are authenticated",
   assert.equal(published.length, before);
 });
 
-test("the UI allows open networks and requires confirmation before removing networks", async () => {
+test("the UI requires a password and confirmation before removing networks", async () => {
   const states = [];
   let stateIndex = 0;
   const react = {
@@ -226,7 +225,7 @@ test("the UI allows open networks and requires confirmation before removing netw
   assert.deepEqual(Array.from(grid.props.children.slice(0, 3), section => section.props["aria-labelledby"]), [
     "wifi-add-title", "wifi-forget-title", "wifi-saved-title",
   ]);
-  assert.notEqual(find(root, node => node.type === "input" && node.props.id === "wifi-password").props.required, true);
+  assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-password").props.required, true);
   find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.onChange({ target: { value: "Home" } });
   root = render();
   find(root, node => node.type === "form" && find(node, child => child.type === "input" && child.props.id === "wifi-forget")).props.onSubmit({ preventDefault() {} });
