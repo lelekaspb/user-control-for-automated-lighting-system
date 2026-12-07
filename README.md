@@ -107,10 +107,10 @@ Wi-Fi passwords are sent through the MQTT broker (a signature does not encrypt
 them). Use HTTPS for the app, `mqtts://` or `wss://` for the server-to-broker
 connection, TLS for the ESP32-to-broker connection, a trusted broker, and ACLs
 that restrict access to `esp32/wifi/#`. Wi-Fi settings and the saved list require
-command access. The web app limits signed Wi-Fi messages to 159 bytes for
-compatibility with older firmware, so some otherwise valid long SSID/password
-combinations cannot be sent together.
-New networks require a Wi-Fi password of 8–63 bytes.
+command access. The web app limits signed Wi-Fi messages to 255 bytes to fit the
+firmware's buffer, so some otherwise valid SSID/password combinations containing
+JSON-escaped characters cannot be sent together. A Wi-Fi password must be empty
+for an open network or 8–63 bytes.
 Removing the last usable network can require the device's setup portal after a
 restart. Because the firmware treats `all` specially and trims names, an SSID
 named `all` or with leading/trailing whitespace cannot be forgotten individually.

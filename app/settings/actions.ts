@@ -17,12 +17,13 @@ export async function addWifiNetwork(ssid: string, password: string) {
   if (typeof ssid !== "string" || typeof password !== "string" ||
       ssid.includes("\0") || password.includes("\0") ||
       Buffer.byteLength(ssid) < 1 || Buffer.byteLength(ssid) > 32 ||
-      Buffer.byteLength(password) < 8 || Buffer.byteLength(password) > 63) {
-    return { ok: false, error: "Use a network name of 1–32 bytes and a password of 8–63 bytes." };
+      Buffer.byteLength(password) > 63 ||
+      (Buffer.byteLength(password) > 0 && Buffer.byteLength(password) < 8)) {
+    return { ok: false, error: "Use a network name of 1–32 bytes and a password that is empty or 8–63 bytes." };
   }
   const value = JSON.stringify({ ssid, pass: password });
-  // The firmware's 160-byte buffer includes the signed payload and terminator.
-  if (Buffer.byteLength(value) + 2 + 15 + 64 > 159) {
+  // The firmware's 256-byte buffer includes the signed payload and terminator.
+  if (Buffer.byteLength(value) + 2 + 15 + 64 > 255) {
     return { ok: false, error: "The network name and password are too long to send together to this firmware." };
   }
   if (!/^(mqtts|wss):\/\//i.test(process.env.MQTT_URL ?? "")) {

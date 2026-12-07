@@ -114,8 +114,8 @@ export default function WifiSettings() {
         <form className="wifi-form" onSubmit={add}>
           <label htmlFor="wifi-ssid">Network name (SSID)</label>
           <input id="wifi-ssid" value={ssid} onChange={event => setSsid(event.target.value)} required disabled={busy} autoComplete="off"/>
-          <label htmlFor="wifi-password">Wi-Fi password</label>
-          <input id="wifi-password" type="password" value={password} onChange={event => setPassword(event.target.value)} required disabled={busy} autoComplete="new-password"/>
+          <label htmlFor="wifi-password">Wi-Fi password (leave empty for an open network)</label>
+          <input id="wifi-password" type="password" value={password} onChange={event => setPassword(event.target.value)} disabled={busy} autoComplete="new-password"/>
           <p>These details are for later; your device won&apos;t check them or switch networks now.</p>
           <p>Your password passes through the service that connects this app to your device. Use a service you trust and open this page over HTTPS. A secure connection to the service is required.</p>
           <button className="button primary" disabled={busy} type="submit">Add network</button>
