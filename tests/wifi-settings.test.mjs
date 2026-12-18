@@ -229,6 +229,7 @@ test("the UI requires a password and confirmation before removing networks", asy
   assert.deepEqual(Array.from(grid.props.children.slice(0, 3), section => section.props["aria-labelledby"]), [
     "wifi-add-title", "wifi-forget-title", "wifi-saved-title",
   ]);
+  assert.ok(find(root, node => node.type === "p" && node.props.children === "Saved networks on your light"));
   assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-password").props.required, true);
   const input = (root, id) => find(root, node => node.type === "input" && node.props.id === id);
   const form = (root, id) => find(root, node => node.type === "form" && find(node, child => child.type === "input" && child.props.id === id));

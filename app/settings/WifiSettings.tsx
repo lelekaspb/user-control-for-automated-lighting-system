@@ -126,7 +126,7 @@ export default function WifiSettings() {
       <section className="card control-card wifi-card" aria-labelledby="wifi-forget-title">
         <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="wifi-forget-title">Forget networks</h3><p>Remove saved Wi-Fi credentials</p></div></div>
         <div className="wifi-card-body">
-          <p>Removing the last usable network may require the ESP32 setup portal after a restart. The current connection may remain active until then.</p>
+          <p>Removing the last usable network may require the device setup portal after a restart. The current connection may remain active until then.</p>
           <form className="wifi-form" onSubmit={requestRemoval}>
             <label htmlFor="wifi-forget">Network name to forget</label>
             <input ref={forgetInput} id="wifi-forget" value={forgetSsid} onChange={event => { setForgetSsid(event.target.value); setPendingRemoval(null); }} required disabled={busy} autoComplete="off"/>
@@ -140,7 +140,7 @@ export default function WifiSettings() {
         </div>
       </section>
       <section className="card control-card wifi-card" aria-labelledby="wifi-saved-title">
-        <div className="card-heading"><span className="icon-tile"><Icon name="sensors" size={28}/></span><div><h3 id="wifi-saved-title">Saved networks</h3><p>Last list reported by the ESP32</p></div></div>
+        <div className="card-heading"><span className="icon-tile"><Icon name="sensors" size={28}/></span><div><h3 id="wifi-saved-title">Saved networks</h3><p>Saved networks on your light</p></div></div>
         <div className="wifi-card-body">
           <p>The broker retains the last reports; the list and current network may be stale.</p>
           <button className="button subtle" disabled={busy} onClick={loadNetworks}>{networks === null ? "Load saved networks" : "Refresh list"}</button>

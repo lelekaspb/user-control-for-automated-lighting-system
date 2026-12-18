@@ -134,6 +134,7 @@ test("battery reports reject invalid data and surface broker and access failures
 });
 
 test("battery card displays report age and errors without claiming online status", async () => {
+  const now = 1700001000;
   const states = [];
   let stateIndex = 0;
   let effect;
@@ -155,6 +156,7 @@ test("battery card displays report age and errors without claiming online status
   const exports = {};
   runInNewContext(compiled, {
     exports, setTimeout: () => 1, clearTimeout() {},
+    Date: class extends Date { static now() { return now * 1000; } },
     require: name => {
       if (name === "react") return react;
       if (name === "react/jsx-runtime") return jsxRuntime;
@@ -170,6 +172,11 @@ test("battery card displays report age and errors without claiming online status
     if (predicate(node)) return node;
     return find(node.props.children, predicate);
   }
+  function text(node) {
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return node?.props ? text(node.props.children) : "";
+  }
   const root = exports.default();
   const battery = find(root, node => typeof node.type === "function" && node.type.name === "BatteryStatus");
   states.length = 0;
@@ -178,17 +185,51 @@ test("battery card displays report age and errors without claiming online status
   const cleanup = effect();
   await new Promise(setImmediate);
   let card = render();
+  assert.ok(find(card, node => node.type === "h3" && node.props.children === "Battery"));
+  assert.doesNotMatch(text(card), /ESP32/);
   assert.ok(find(card, node => node.type === "strong" && node.props.children.includes(50)));
-  assert.ok(find(card, node => node.type === "p" && Array.isArray(node.props.children) && node.props.children[0].includes("stale")));
-  result = { ok: true, status: "low_voltage", timestamp: null, stale: true };
+  assert.match(text(card), /Last update time unavailable\. The device may be offline or out of battery\./);
+  assert.match(text(card), /The charge is estimated from the battery voltage/);
+  result = { ok: true, status: "measured", voltage: 3.8, percent: 50, currentMa: -10, timestamp: now - 60, stale: false };
   cleanup();
   render();
-  const nextCleanup = effect();
+  let nextCleanup = effect();
+  await new Promise(setImmediate);
+  card = render();
+  assert.match(text(card), /Updated 1 min ago/);
+  assert.ok(text(card).includes(new Date((now - 60) * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })));
+  assert.doesNotMatch(text(card), /may be offline/);
+  result = { ...result, timestamp: now };
+  nextCleanup();
+  render();
+  nextCleanup = effect();
+  await new Promise(setImmediate);
+  card = render();
+  assert.match(text(card), /Updated just now/);
+  result = { ...result, timestamp: now - 7200, stale: true };
+  nextCleanup();
+  render();
+  nextCleanup = effect();
+  await new Promise(setImmediate);
+  card = render();
+  assert.match(text(card), /Last update 2 hours ago.*The device may be offline or out of battery\./);
+  result = { ...result, timestamp: now + 120 };
+  nextCleanup();
+  render();
+  nextCleanup = effect();
+  await new Promise(setImmediate);
+  card = render();
+  assert.match(text(card), /Last update time is in the future/);
+  assert.match(text(card), /Check the device clock/);
+  result = { ok: true, status: "low_voltage", timestamp: null, stale: true };
+  nextCleanup();
+  render();
+  nextCleanup = effect();
   await new Promise(setImmediate);
   card = render();
   assert.match(find(card, node => node.props.className === "battery-error").props.children, /not detected or voltage below 2.5 V/i);
   assert.ok(!find(card, node => node.props.className === "battery-values"));
-  assert.ok(find(card, node => node.type === "p" && Array.isArray(node.props.children) && node.props.children[0].includes("stale")));
+  assert.match(text(card), /Last update time unavailable/);
   result = { ok: false, error: "No report" };
   nextCleanup();
   render();
