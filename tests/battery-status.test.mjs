@@ -221,13 +221,46 @@ test("battery card displays report age and errors without claiming online status
   card = render();
   assert.match(text(card), /Last update time is in the future/);
   assert.match(text(card), /Check the device clock/);
+  for (const [percent, level, message] of [
+    [0, "critical", "Battery empty. Charge it to use the light."],
+    [1, "critical", "Battery almost empty. The light may switch off soon."],
+    [9, "critical", "Battery almost empty. The light may switch off soon."],
+    [10, "low", "Battery low. The light needs sun or charging soon."],
+    [19, "low", "Battery low. The light needs sun or charging soon."],
+    [20, null, null],
+    [100, null, null],
+  ]) {
+    result = { ok: true, status: "measured", voltage: 3.8, percent, currentMa: -10, timestamp: now, stale: false };
+    nextCleanup();
+    render();
+    nextCleanup = effect();
+    await new Promise(setImmediate);
+    card = render();
+    const warning = find(card, node => node.props.className?.includes("battery-warning"));
+    if (level) {
+      assert.equal(warning.props.className, `battery-warning battery-warning--${level}`);
+      assert.equal(text(warning), message);
+    } else {
+      assert.ok(!warning);
+    }
+    assert.ok(find(card, node => node.type === "strong" && node.props.children.includes(percent)));
+  }
+  result = { ...result, percent: 9, timestamp: now - 7200, stale: true };
+  nextCleanup();
+  render();
+  nextCleanup = effect();
+  await new Promise(setImmediate);
+  card = render();
+  assert.equal(text(find(card, node => node.props.className === "battery-warning battery-warning--critical")),
+    "Last report: Battery almost empty. The light may switch off soon.");
+  assert.match(text(card), /Last update 2 hours ago.*The device may be offline or out of battery/);
   result = { ok: true, status: "low_voltage", timestamp: null, stale: true };
   nextCleanup();
   render();
   nextCleanup = effect();
   await new Promise(setImmediate);
   card = render();
-  assert.match(find(card, node => node.props.className === "battery-error").props.children, /not detected or voltage below 2.5 V/i);
+  assert.match(find(card, node => node.props.className === "battery-error battery-warning battery-warning--critical").props.children, /not detected or voltage below 2.5 V/i);
   assert.ok(!find(card, node => node.props.className === "battery-values"));
   assert.match(text(card), /Last update time unavailable/);
   result = { ok: false, error: "No report" };

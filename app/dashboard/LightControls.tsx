@@ -70,11 +70,17 @@ function BatteryStatus() {
     <div className="card-heading"><span className="icon-tile"><Icon name="battery" size={28}/></span><div><h3 id="battery-title">Battery</h3></div></div>
     <div className="battery-content" role="status">
       {error ? <p className="battery-error">{error}</p> : !reading ? <p>Loading battery report…</p> : <>
-        {reading.status === "low_voltage" ? <p className="battery-error">Last report: battery not detected or voltage below 2.5 V — check battery and wiring.</p> : <div className="battery-values">
-          <div><span>Estimated charge</span><strong>{reading.percent}%</strong></div>
-          <div><span>Voltage</span><strong>{reading.voltage.toFixed(2)} V</strong></div>
-          <div><span>Current</span><strong>{reading.currentMa.toFixed(1)} mA</strong></div>
-        </div>}
+        {reading.status === "low_voltage" ? <p className="battery-error battery-warning battery-warning--critical">Last report: battery not detected or voltage below 2.5 V — check battery and wiring.</p> : <>
+          <div className="battery-values">
+            <div><span>Estimated charge</span><strong>{reading.percent}%</strong></div>
+            <div><span>Voltage</span><strong>{reading.voltage.toFixed(2)} V</strong></div>
+            <div><span>Current</span><strong>{reading.currentMa.toFixed(1)} mA</strong></div>
+          </div>
+          {reading.percent < 20 && <p className={`battery-warning ${reading.percent < 10 ? "battery-warning--critical" : "battery-warning--low"}`}>
+            {reading.stale && "Last report: "}
+            {reading.percent === 0 ? "Battery empty. Charge it to use the light." : reading.percent < 10 ? "Battery almost empty. The light may switch off soon." : "Battery low. The light needs sun or charging soon."}
+          </p>}
+        </>}
         <p>
           {reading.timestamp === null ? <strong>Last update time unavailable</strong> : <>
             <strong>{reading.stale ? "Last update" : "Updated"} {reading.stale && reading.timestamp * 1000 > reading.checkedAt + 60000 ? "time is in the future" : batteryReportAge(reading.timestamp, reading.checkedAt)}</strong>
