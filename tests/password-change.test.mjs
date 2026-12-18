@@ -180,13 +180,15 @@ test("the password form requires confirmation and clears fields after success", 
       if (!(index in states)) states[index] = initial;
       return [states[index], value => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
     },
-    useRef(initial) {
-      const index = stateIndex++;
-      if (!(index in states)) states[index] = { current: initial };
-      return states[index];
-    },
   };
   const calls = [];
+  let busy = false;
+  let locked = false;
+  const run = async operation => {
+    if (locked) return;
+    locked = true;
+    try { await operation(); } finally { locked = false; }
+  };
   const source = readFileSync(new URL("../app/settings/AccessPasswordSettings.tsx", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
@@ -199,7 +201,7 @@ test("the password form requires confirmation and clears fields after success", 
     if (name === "./password-actions") return { changeAccessPassword: async (...args) => { calls.push(args); return { ok: true }; } };
     throw new Error(`Unexpected module: ${name}`);
   } });
-  function render() { stateIndex = 0; return exports.default(); }
+  function render() { stateIndex = 0; return exports.default({ busy, run }); }
   function find(node, predicate) {
     if (Array.isArray(node)) return node.map(child => find(child, predicate)).find(Boolean);
     if (!node || !node.props) return null;
@@ -214,11 +216,24 @@ test("the password form requires confirmation and clears fields after success", 
     input.props.onChange({ target: { value } });
   }
   root = render();
+  for (const [id, label] of [["access-current", "current password"], ["access-new", "new password"], ["access-confirm", "password confirmation"]]) {
+    find(root, node => node.props["aria-label"] === `Show ${label}`).props.onClick();
+    root = render();
+    assert.equal(find(root, node => node.type === "input" && node.props.id === id).props.type, "text");
+  }
   find(root, node => node.type === "form").props.onSubmit({ preventDefault() {} });
   root = render();
   const button = (label) => find(root, node => node.type === "button" && node.props.children === label);
   assert.equal(calls.length, 0);
   assert.ok(button("Confirm password change"));
+  busy = true;
+  root = render();
+  assert.equal(button("Confirm password change").props.disabled, true);
+  assert.equal(button("Change password…").props.disabled, true);
+  button("Confirm password change").props.onClick();
+  assert.equal(calls.length, 0);
+  busy = false;
+  root = render();
   button("Cancel").props.onClick();
   root = render();
   assert.ok(!button("Confirm password change"));
@@ -237,6 +252,7 @@ test("the password form requires confirmation and clears fields after success", 
   root = render();
   for (const id of ["access-current", "access-new", "access-confirm"]) {
     assert.equal(find(root, node => node.type === "input" && node.props.id === id).props.value, "");
+    assert.equal(find(root, node => node.type === "input" && node.props.id === id).props.type, "password");
   }
   assert.equal(find(root, node => node.props.role === "status").props.children,
     "Password changed. Other browsers and devices must log in again with the new password to control the lights.");

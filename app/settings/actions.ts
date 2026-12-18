@@ -11,6 +11,84 @@ const CONNECT_TOPIC = "esp32/wifi/connect";
 const RESULT_PREFIX = "esp32/wifi/result/";
 const WIFI_CONNECTION_OPTIONS = { connectTimeout: 10000, reconnectPeriod: 0 };
 
+function parseSavedNetworks(payload: Buffer): string[] {
+  if (payload.length > 512) throw new Error("Saved network report too large.");
+  const value: unknown = JSON.parse(payload.toString("utf8"));
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+    throw new Error("Invalid saved network report.");
+  }
+  return value;
+}
+
+async function publishWifiChange(topic: string, value: string, matches: (networks: string[]) => boolean) {
+  const url = process.env.MQTT_URL;
+  if (!url) return { ok: false, error: "MQTT is not configured." };
+  let client: MqttClient | undefined;
+  let publishStarted = false;
+  let published = false;
+  try {
+    client = await mqtt.connectAsync(url, {
+      username: process.env.MQTT_USERNAME,
+      password: process.env.MQTT_PASSWORD,
+      ...WIFI_CONNECTION_OPTIONS,
+    });
+    const connectedClient = client;
+    const networks = await new Promise<string[]>((resolve, reject) => {
+      let settled = false;
+      let received: string[] | undefined;
+      const timer = setTimeout(() => finish(new Error("No updated saved network report received.")), 15000);
+      function finish(error?: Error) {
+        if (settled || (!error && (!published || received === undefined))) return;
+        settled = true;
+        clearTimeout(timer);
+        connectedClient.removeListener("error", onError);
+        connectedClient.removeListener("message", onMessage);
+        if (error) reject(error);
+        else if (received !== undefined) resolve(received);
+      }
+      function onError(error: Error) { finish(error); }
+      function onMessage(messageTopic: string, payload: Buffer, packet: { retain: boolean }) {
+        if (!publishStarted || messageTopic !== SAVED_TOPIC || packet.retain) return;
+        try {
+          const report = parseSavedNetworks(payload);
+          if (matches(report)) {
+            received = report;
+            finish();
+          }
+        } catch {
+          finish(new Error("Invalid saved network report."));
+        }
+      }
+      connectedClient.once("error", onError);
+      connectedClient.on("message", onMessage);
+      connectedClient.subscribe(SAVED_TOPIC, { qos: 0 }, (error, granted) => {
+        if (settled) return;
+        if (error) return onError(error);
+        if (!granted?.some((entry) => entry.topic === SAVED_TOPIC && entry.qos !== 128)) {
+          return onError(new Error("Saved network subscription was rejected."));
+        }
+        publishStarted = true;
+        publishMqttCommand(topic, value, false, WIFI_CONNECTION_OPTIONS).then(() => {
+          published = true;
+          finish();
+        }).catch(onError);
+      });
+    });
+    return { ok: true, networks };
+  } catch (error) {
+    console.error("[mqtt] Could not update saved Wi-Fi networks", error);
+    return {
+      ok: false,
+      published,
+      error: publishStarted
+        ? "The request may have been sent, but the updated list was not received. Refresh the list to check."
+        : "Could not send the Wi-Fi request. Please try again.",
+    };
+  } finally {
+    if (client) await client.endAsync(true);
+  }
+}
+
 export async function addWifiNetwork(ssid: string, password: string) {
   const denied = await requireCommandAccess();
   if (denied) return denied;
@@ -28,13 +106,7 @@ export async function addWifiNetwork(ssid: string, password: string) {
   if (!/^(mqtts|wss):\/\//i.test(process.env.MQTT_URL ?? "")) {
     return { ok: false, error: "Your Wi-Fi details cannot be sent securely. Ask your system administrator to enable a secure connection to the device service." };
   }
-  try {
-    await publishMqttCommand("esp32/wifi/add", value, false, WIFI_CONNECTION_OPTIONS);
-    return { ok: true };
-  } catch {
-    console.error("[mqtt] Wi-Fi add publish failed");
-    return { ok: false, error: "Could not publish the Wi-Fi command." };
-  }
+  return publishWifiChange("esp32/wifi/add", value, networks => networks.includes(ssid));
 }
 
 export async function forgetWifiNetwork(ssid: string) {
@@ -44,25 +116,13 @@ export async function forgetWifiNetwork(ssid: string) {
       ssid === "all" || ssid.includes("\0") || Buffer.byteLength(ssid) > 32) {
     return { ok: false, error: "This network name cannot be forgotten individually by the device." };
   }
-  try {
-    await publishMqttCommand("esp32/wifi/forget", ssid, false, WIFI_CONNECTION_OPTIONS);
-    return { ok: true };
-  } catch {
-    console.error("[mqtt] Wi-Fi forget publish failed");
-    return { ok: false, error: "Could not publish the Wi-Fi command." };
-  }
+  return publishWifiChange("esp32/wifi/forget", ssid, networks => !networks.includes(ssid));
 }
 
 export async function forgetAllWifiNetworks() {
   const denied = await requireCommandAccess();
   if (denied) return denied;
-  try {
-    await publishMqttCommand("esp32/wifi/forget", "all", false, WIFI_CONNECTION_OPTIONS);
-    return { ok: true };
-  } catch {
-    console.error("[mqtt] Wi-Fi forget-all publish failed");
-    return { ok: false, error: "Could not publish the Wi-Fi command." };
-  }
+  return publishWifiChange("esp32/wifi/forget", "all", networks => networks.length === 0);
 }
 
 export async function connectWifiNetwork(ssid: string) {
@@ -135,7 +195,7 @@ export async function connectWifiNetwork(ssid: string) {
     });
     if (result.status === "connected") return { ok: true, current: result.ssid };
     if (result.status === "rolled_back") {
-      return { ok: false, current: result.ssid, error: "The switch failed; the device returned to its previous network." };
+      return { ok: false, status: "rolled_back" as const, current: result.ssid, error: `Couldn't finish connecting to ${ssid}, so your light went back to ${result.ssid || "its previous network"}. Check the password and that the light is within range.` };
     }
     return { ok: false, current: result.ssid, error: "The device rejected the switch. Refresh the saved network list and try again." };
   } catch (error) {
@@ -250,12 +310,7 @@ export async function getSavedWifiNetworks() {
       function onMessage(topic: string, payload: Buffer) {
         if (topic !== SAVED_TOPIC) return;
         try {
-          if (payload.length > 512) throw new Error("Saved network report too large.");
-          const value: unknown = JSON.parse(payload.toString("utf8"));
-          if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
-            throw new Error("Invalid saved network report.");
-          }
-          received = value;
+          received = parseSavedNetworks(payload);
           finish();
         } catch {
           finish(new Error("Invalid saved network report."));

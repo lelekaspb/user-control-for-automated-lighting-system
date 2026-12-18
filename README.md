@@ -73,8 +73,21 @@ In `AUTH_MODE=open`, update any configured `DEVICE_KEY_HEX` for other clients.
 
 The settings page can switch the ESP32 to a saved Wi-Fi network. The switch is
 temporary: startup still tries saved networks in their existing order. The
-device attempts to return to its previous network if Wi-Fi or MQTT fails. The
+saved-network list offers this as a test when the light is in range; success
+leaves it on the tested network. After 30 seconds without Wi-Fi and MQTT, the
+device attempts to return to its previous network, but reconnecting is not
+guaranteed and may take longer. If no saved network works at startup, the setup
+portal opens so Wi-Fi can be configured again. The
 current-network marker uses the broker's last retained report and may be stale.
+The list's displayed time is when the app loaded that report, not when the
+device published it. The list loads when the settings page opens. After saving
+or forgetting a network, the app waits for a new saved-network report and
+updates the list. If no report arrives, the outcome is uncertain; refresh the
+list to check. Saving credentials for an existing network name replaces its
+password, but does not test it.
+While a settings request is pending, the page disables other Wi-Fi and access
+password controls. This only coordinates requests in the same page, not other
+tabs or clients; a timed-out request may still be in progress on the light.
 Upload firmware supporting `esp32/wifi/connect`, `esp32/wifi/current`, and
 `esp32/wifi/result/<id>`, and allow these topics in the broker ACLs. The app
 waits for a signed device result; a timeout means the result is unknown.
@@ -88,11 +101,10 @@ Run the MQTT challenge integration tests with Node.js 24:
 - The sidebar links to the last opened component dashboard, remembered locally
   in the browser. Before one is opened, it links to the component list. If
   browser storage is unavailable, the selection lasts only for the current page session.
-- `/dashboard?component=lighting` shows color, brightness and automatic lighting controls (publish to MQTT through server actions). `/dashboard` defaults to lighting for existing links. On opening and when **Refresh settings** is selected, the app requests an authenticated snapshot of the device's color, brightness, LDR threshold and automatic lighting mode. The snapshot is not a live update. Brightness is displayed as an approximate percentage; the snapshot also shows the exact device value from 0 to 255. The device saves these settings across restarts.
+- `/dashboard?component=lighting` shows color, brightness and automatic lighting controls (publish to MQTT through server actions). `/dashboard` defaults to lighting for existing links. On opening and when **Refresh** is selected, the app requests an authenticated snapshot of the device's color, brightness, LDR threshold and automatic lighting mode. A verified snapshot confirms the light was reachable at that moment; a failed read does not distinguish an offline device from broker, authorization or network problems. The snapshot is not a live update. Brightness is displayed as an approximate percentage; the snapshot also shows the exact device value from 0 to 255. The device saves these settings across restarts.
 - Settings reads require the updated firmware and a device key (a logged-in session, or `DEVICE_KEY_HEX` in open mode). The broker must allow the ESP32 to subscribe to `esp32/state/request` and publish to `esp32/state/response/+`, and the web app to do the reverse. Restrict response publishing to the intended device and use TLS.
 - The battery card reads the retained `esp32/battery` report every minute. At each check, reports older than two minutes, from a clock over one minute ahead, or without a timestamp are marked stale. Charge percentage is an estimate based on voltage, not a safety monitor; a retained report does not prove that the ESP32 is online. Restrict battery-topic publishing to the intended device using broker ACLs.
 - Below 2.5 V, the battery card shows a warning instead of charge values. This may indicate no battery, a low battery, or a sensor/wiring problem; voltage alone cannot determine whether a battery is connected.
-- **Check device** performs a manual authenticated MQTT challenge and reports if it cannot be confirmed within 15 seconds. A verified response confirms the ESP32 was reachable through the broker at that moment; a failed check does not distinguish a powered-off device from broker, authorization or network problems. No status checks run automatically.
 - The automatic lighting mode buttons publish non-retained `1` or `0` commands to `esp32/ldr/enabled`. Enabled lets the sensor control the strip; disabled keeps the strip off. The button for the last verified mode is disabled, and the app reads the device again after a command. Both buttons are disabled if the mode cannot be verified; update older firmware and refresh settings. The snapshot can become stale if the setting changes elsewhere. Updated firmware saves the mode before applying it and restores it at startup. Remove any older retained message on that topic through the broker, as an accepted retained command can overwrite the restored mode.
 - The automatic lighting preview uses the last verified dark level and simulates sensor readings and the device's 100-point hysteresis. Its marker shows that level, not an unsaved selection. It reflects the last verified disabled mode and does not read the sensor or control the device. Saving a dark level requests a fresh device snapshot to verify the applied setting.
 - `/settings` manages the Wi-Fi topics. Add and forget commands are signed and published without retain; the saved list is the broker's last retained report and may be stale or untrusted. Publishing does not confirm that the ESP32 accepted a command or can connect to a network.

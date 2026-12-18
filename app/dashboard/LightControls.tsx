@@ -3,13 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Icon from "../components/Icon";
 import Link from "next/link";
-import { checkDeviceOnline, getBatteryStatus, getLightingState, setBrightness, setColor, setLdrEnabled, setLdrThreshold } from "./actions";
+import { getBatteryStatus, getLightingState, setBrightness, setColor, setLdrEnabled, setLdrThreshold } from "./actions";
 import { simulateLightsOn } from "./thresholdSimulation";
 
-type Connection = "unchecked" | "checking" | "connected" | "unknown";
 type LightingState = { color: string; brightness: number; brightnessRaw: number; threshold: number; ldrEnabled: boolean | null };
-const CONNECTION_TIMEOUT_MS = 15000;
-const CONNECTION_UNAVAILABLE = "Could not confirm the device connection. Check that your light is powered on and connected to Wi-Fi. The lighting service may also be unavailable.";
 
 type BatteryReading = {
   timestamp: number | null;
@@ -98,8 +95,6 @@ export default function LightControls() {
   const [previewAmbient, setPreviewAmbient] = useState(100);
   const [previewLightsOn, setPreviewLightsOn] = useState(true);
   const [sending, setSending] = useState(false);
-  const [connection, setConnection] = useState<Connection>("unchecked");
-  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean; confirmed?: boolean } | null>(null);
   const [automationMessage, setAutomationMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -108,7 +103,6 @@ export default function LightControls() {
   const [loadingSettings, setLoadingSettings] = useState(true);
   const colorInput = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
-  const checkingConnection = useRef(false);
   const settingsRequest = useRef(0);
   const settingsMounted = useRef(false);
   const editVersions = useRef({ color: 0, brightness: 0, threshold: 0 });
@@ -120,16 +114,19 @@ export default function LightControls() {
   const refreshSettings = useCallback(async (preserveThreshold = false) => {
     const request = ++settingsRequest.current;
     const versions = { ...editVersions.current };
+    setSettingsError(null);
     try {
       const result = await getLightingState();
       if (!settingsMounted.current || request !== settingsRequest.current) return;
       if (!result.ok || !result.state) {
         setDeviceSettings(null);
+        setCheckedAt(null);
         setSettingsError(result.error ?? "Could not read device settings.");
         return;
       }
       const state = result.state;
       setDeviceSettings(state);
+      setCheckedAt(new Date().toLocaleTimeString());
       setSettingsError(null);
       if (editVersions.current.color === versions.color) setColorValue(state.color);
       if (editVersions.current.brightness === versions.brightness) setBrightnessValue(state.brightness);
@@ -141,6 +138,7 @@ export default function LightControls() {
     } catch {
       if (!settingsMounted.current || request !== settingsRequest.current) return;
       setDeviceSettings(null);
+      setCheckedAt(null);
       setSettingsError("Could not read device settings.");
     } finally {
       if (settingsMounted.current && request === settingsRequest.current) setLoadingSettings(false);
@@ -159,7 +157,6 @@ export default function LightControls() {
   function requestSettingsRefresh() {
     if (busy.current) return;
     setLoadingSettings(true);
-    setSettingsError(null);
     setAutomationMessage(null);
     void refreshSettings();
   }
@@ -217,7 +214,7 @@ export default function LightControls() {
       const state = await refreshSettings(true);
       setMessage(state?.threshold === ldrThreshold
         ? { error: false, confirmed: true, text: "Dark level applied at last verification." }
-        : { error: true, text: state ? "The light reported a different dark level. Your selection has not been applied." : "The command was sent, but the dark level could not be verified. Refresh settings to try again." });
+        : { error: true, text: state ? "The light reported a different dark level. Your selection has not been applied." : "The command was sent, but the dark level could not be verified. Select Refresh to try again." });
     } catch {
       setMessage({ error: true, text: "The automatic lighting request failed. Please try again." });
     } finally { busy.current = false; setSending(false); }
@@ -236,13 +233,14 @@ export default function LightControls() {
       if (result.ok) {
         setAutomationMessage(state?.ldrEnabled === enabled
           ? { error: false, text: `Automatic lighting ${enabled ? "enabled" : "disabled"} at last verification.` }
-          : { error: true, text: state?.ldrEnabled == null ? "Command published, but the device setting could not be verified. Refresh settings to try again." : "Command published, but the device reported a different setting." });
+          : { error: true, text: state?.ldrEnabled == null ? "Command published, but the device setting could not be verified. Select Refresh to try again." : "Command published, but the device reported a different setting." });
       }
     } catch {
       setDeviceSettings(null);
-      setSettingsError("Could not verify device settings. Refresh settings to try again.");
+      setCheckedAt(null);
+      setSettingsError("Could not verify device settings. Select Refresh to try again.");
       setLoadingSettings(false);
-      setAutomationMessage({ error: true, text: "The automatic lighting request failed. Please refresh settings and try again." });
+      setAutomationMessage({ error: true, text: "The automatic lighting request failed. Select Refresh and try again." });
     } finally { busy.current = false; setSending(false); }
   }
   function changeThreshold(value: number) {
@@ -254,40 +252,15 @@ export default function LightControls() {
     setPreviewAmbient(value);
     if (deviceSettings) setPreviewLightsOn(previous => simulateLightsOn(previous, value, deviceSettings.threshold));
   }
-  async function recheck() {
-    if (checkingConnection.current) return;
-    checkingConnection.current = true;
-    setConnection("checking");
-    setConnectionError(null);
-    setCheckedAt(null);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const result = await Promise.race([
-        checkDeviceOnline(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Device connection check timed out")), CONNECTION_TIMEOUT_MS);
-        }),
-      ]);
-      setConnection(result.ok ? "connected" : "unknown");
-      setConnectionError(result.ok ? null : result.error ?? CONNECTION_UNAVAILABLE);
-    } catch (error) {
-      console.error("Device connection check failed", error);
-      setConnection("unknown");
-      setConnectionError(CONNECTION_UNAVAILABLE);
-    } finally {
-      clearTimeout(timer);
-      setCheckedAt(new Date().toLocaleTimeString());
-      checkingConnection.current = false;
-    }
-  }
   return <div className="dashboard-content">
     <div className="page-heading"><div><span className="eyebrow">LIGHTING CONTROL</span><h2>Dashboard</h2><p>Make your balcony feel just right.</p></div></div>
-    <section className="card connection-card" aria-labelledby="connection-title"><div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="connection-title">Device connection</h3><p>Check whether your light is reachable</p></div></div><div className="connection-actions"><span className={`connection-badge ${connection}`} role="status"><span/>{connection === "connected" ? `Online at last check${checkedAt ? ` · ${checkedAt}` : ""}` : connection === "checking" ? "Checking device (up to 15 seconds)…" : connection === "unchecked" ? "Not checked" : `Not confirmed${checkedAt ? ` · ${checkedAt}` : ""}`}</span><button className="button subtle" disabled={connection === "checking"} onClick={() => void recheck()}><Icon name="sync" size={17}/>Check device</button></div>{connectionError && <p className="connection-error" role="alert">{connectionError}{connectionError === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}<p className="connection-note">Checks only when requested. A verified response confirms your light was reachable over Wi-Fi through the lighting service at that moment; it does not confirm that a light command was applied.</p></section>
     <section className="card connection-card" aria-labelledby="device-settings-title">
-      <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="device-settings-title">Device settings</h3><p>Verified settings from your light</p></div></div>
-      <div className="connection-actions"><button className="button subtle" disabled={loadingSettings || sending} onClick={requestSettingsRefresh}><Icon name="sync" size={17}/>{loadingSettings ? "Reading…" : "Refresh settings"}</button></div>
-      {settingsError ? <p className="connection-error" role="alert">{settingsError}</p> : deviceSettings ? <p className="connection-note" role="status">Last verified: colour {deviceSettings.color.toUpperCase()}, brightness {deviceSettings.brightnessRaw}/255 (about {deviceSettings.brightness}%), dark threshold {deviceSettings.threshold}.</p> : <p className="connection-note" role="status">Reading device settings…</p>}
-      <p className="connection-note">Controls are selections; the snapshot is from the last read and does not confirm later commands. Refresh to read the device again.</p>
+      <div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="device-settings-title">Your light</h3></div></div>
+      <div className="connection-actions">
+        <span className={`connection-badge ${loadingSettings ? "checking" : deviceSettings ? "connected" : "unknown"}`} role="status"><span/>{loadingSettings ? "Checking light…" : deviceSettings ? `Online at last check${checkedAt ? ` · ${checkedAt}` : ""}` : "Not confirmed"}</span>
+        <button className="button subtle" disabled={loadingSettings || sending} onClick={requestSettingsRefresh}><Icon name="sync" size={17}/>{loadingSettings ? "Reading…" : "Refresh"}</button>
+      </div>
+      {settingsError ? <p className="connection-error" role="alert">{settingsError === "Log in to read device settings." ? <><Link href="/login" className="underline">Log in</Link> to read device settings.</> : settingsError}</p> : deviceSettings ? <p className="connection-note">Last verified: colour {deviceSettings.color.toUpperCase()}, brightness {deviceSettings.brightnessRaw}/255 (about {deviceSettings.brightness}%), dark threshold {deviceSettings.threshold}{deviceSettings.ldrEnabled != null && <>, automatic lighting {deviceSettings.ldrEnabled ? "enabled" : "disabled"}</>}.</p> : <p className="connection-note">Reading device settings…</p>}
     </section>
     <div className="controls-grid">
       <div className="controls-column">
@@ -346,7 +319,7 @@ export default function LightControls() {
               <div className="range-labels" aria-hidden="true"><span>Darker</span><span>Brighter</span></div>
             </div>
             <p className="ambient-disclaimer">Only a preview. It doesn&apos;t change your light.</p>
-            </> : <p>{loadingSettings ? "Reading the saved level…" : "Refresh settings to load the saved level for the preview."}</p>}
+            </> : <p>{loadingSettings ? "Reading the saved level…" : "Select Refresh to load the saved level for the preview."}</p>}
           </div>
           <details className="threshold-details">
             <summary>Advanced details</summary>
@@ -365,7 +338,7 @@ export default function LightControls() {
             <button id="enable-automatic-lighting" className="button primary" disabled={sending || loadingSettings || deviceSettings?.ldrEnabled == null || deviceSettings.ldrEnabled} onClick={() => void applyLdrEnabled(true)}>Enable automatic lighting</button>
             <button className="button subtle" disabled={sending || loadingSettings || deviceSettings?.ldrEnabled == null || !deviceSettings.ldrEnabled} onClick={() => void applyLdrEnabled(false)}>Disable automatic lighting</button>
           </div>
-          <p className="automation-note" role="status">{loadingSettings ? "Reading automatic lighting mode…" : deviceSettings?.ldrEnabled == null ? "Automatic lighting mode could not be verified. Refresh settings; older firmware must be updated." : `Last verified mode: ${deviceSettings.ldrEnabled ? "enabled" : "disabled"}. If you change it from another browser or app, select Refresh settings to see the latest mode.`}</p>
+          <p className="automation-note" role="status">{loadingSettings ? "Reading automatic lighting mode…" : deviceSettings?.ldrEnabled == null ? "Automatic lighting mode could not be verified. Select Refresh; older firmware must be updated." : `Last verified mode: ${deviceSettings.ldrEnabled ? "enabled" : "disabled"}. If you change it from another browser or app, select Refresh to see the latest mode.`}</p>
           {automationMessage && <p className={`automation-feedback ${automationMessage.error ? "error" : ""}`} role={automationMessage.error ? "alert" : "status"}>{automationMessage.text}{automationMessage.error && automationMessage.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}
         </div>
       </section>

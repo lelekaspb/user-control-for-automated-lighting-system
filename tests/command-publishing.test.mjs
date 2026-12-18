@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -8,10 +9,19 @@ import ts from "typescript";
 test("lighting and Wi-Fi commands publish authenticated payloads with the correct retain flag", async () => {
   const key = Buffer.alloc(32, 42);
   const published = [];
-  const client = {
-    publishAsync: async (topic, payload, options) => published.push({ topic, payload, options }),
+  let networks = [];
+  const client = Object.assign(new EventEmitter(), {
+    subscribe: (topic, options, callback) => setImmediate(() => callback(null, [{ topic, qos: 0 }])),
+    publishAsync: async (topic, payload, options) => {
+      published.push({ topic, payload, options });
+      if (topic === "esp32/wifi/add") networks = [JSON.parse(payload.split(";")[0]).ssid];
+      if (topic === "esp32/wifi/forget") networks = [];
+      if (topic === "esp32/wifi/add" || topic === "esp32/wifi/forget") {
+        setImmediate(() => client.emit("message", "esp32/wifi/saved", Buffer.from(JSON.stringify(networks)), { retain: false }));
+      }
+    },
     endAsync: async () => {},
-  };
+  });
   const modules = {
     mqtt: { connectAsync: async () => client },
     "node:crypto": { createHmac },
@@ -19,7 +29,7 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
       getDeviceKey: async () => Buffer.from(key),
       requireCommandAccess: async () => null,
     },
-    "@/lib/device-auth": { verifyDeviceKey: async () => true },
+    "@/lib/device-auth": {},
   };
   const commandSource = readFileSync(new URL("../lib/mqtt-command.ts", import.meta.url), "utf8");
   const commandCompiled = ts.transpileModule(commandSource, {
@@ -53,7 +63,7 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   }).outputText;
   const wifiExports = {};
-  runInNewContext(wifiCompiled, { exports: wifiExports, require: load, process: { env }, Buffer, console });
+  runInNewContext(wifiCompiled, { exports: wifiExports, require: load, process: { env }, Buffer, console, setTimeout, clearTimeout });
 
   assert.equal((await exports.setColor("#ff8001")).ok, true);
   assert.equal((await exports.setBrightness(50)).ok, true);
@@ -65,20 +75,6 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
   assert.equal((await exports.setLdrEnabled(false)).ok, true);
   assert.equal((await exports.setLdrEnabled("false")).ok, false);
   assert.equal((await exports.setLdrEnabled(null)).ok, false);
-  assert.equal((await exports.checkDeviceOnline()).ok, true);
-  modules["@/lib/device-auth"].verifyDeviceKey = async () => false;
-  assert.equal((await exports.checkDeviceOnline()).ok, false);
-  modules["@/lib/device-auth"].verifyDeviceKey = async () => { throw new Error("Device did not respond"); };
-  const originalError = console.error;
-  let unavailable;
-  try {
-    console.error = () => {};
-    unavailable = await exports.checkDeviceOnline();
-  } finally {
-    console.error = originalError;
-  }
-  assert.equal(unavailable.ok, false);
-  assert.match(unavailable.error, /powered on.*Wi-Fi/);
   env.MQTT_URL = "mqtts://test";
   assert.equal((await wifiExports.addWifiNetwork("Home", "password")).ok, true);
   assert.equal((await wifiExports.forgetWifiNetwork("Home")).ok, true);
@@ -108,6 +104,5 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
 
   modules["@/lib/auth"].requireCommandAccess = async () => ({ ok: false, error: "Login required" });
   assert.equal((await exports.setLdrEnabled(true)).error, "Login required");
-  assert.equal((await exports.checkDeviceOnline()).error, "Login required");
   assert.equal(published.length, 9);
 });

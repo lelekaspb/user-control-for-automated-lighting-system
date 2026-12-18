@@ -6,8 +6,9 @@ import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
 import { simulateLightsOn } from "../app/dashboard/thresholdSimulation.ts";
 
-test("device status is checked only on request, not when publishing light commands", async () => {
+test("light status follows the authenticated settings read", async () => {
   const states = [];
+  const effects = [];
   let stateIndex = 0;
   const react = {
     useCallback(callback) { return callback; },
@@ -21,39 +22,25 @@ test("device status is checked only on request, not when publishing light comman
       if (!(index in states)) states[index] = { current: initial };
       return states[index];
     },
-    useEffect(effect) { effect(); },
+    useEffect(effect) { effects.push(effect); },
   };
-  let checks = 0;
-  let result = { ok: true };
-  let deferredCheck;
-  let deferredBrightness;
-  const timers = new Map();
-  let nextTimer = 0;
+  const pending = [];
   const source = readFileSync(new URL("../app/dashboard/LightControls.tsx", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
   const exports = {};
-  runInNewContext(compiled, { exports, console: { error() {} },
-    setTimeout(callback, delay) {
-      const id = ++nextTimer;
-      timers.set(id, { callback, delay });
-      return id;
-    },
-    clearTimeout(id) { timers.delete(id); },
-    require: name => {
+  runInNewContext(compiled, { exports, require: name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
     if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
     if (name === "./actions") return {
-      checkDeviceOnline: async () => { checks++; return deferredCheck ? deferredCheck() : result; },
-      getLightingState: async () => ({ ok: false, error: "Not available" }),
-      setBrightness: async () => deferredBrightness ? deferredBrightness() : ({ ok: true }),
+      getLightingState: () => new Promise(resolve => pending.push(resolve)),
     };
     throw new Error(`Unexpected module: ${name}`);
   } });
-  function render() { stateIndex = 0; return exports.default(); }
+  function render() { stateIndex = 0; effects.length = 0; return exports.default(); }
   function find(node, predicate) {
     if (Array.isArray(node)) return node.map(child => find(child, predicate)).find(Boolean);
     if (!node || !node.props) return null;
@@ -65,65 +52,36 @@ test("device status is checked only on request, not when publishing light comman
   const status = root => find(root, node => node.type === "span" && node.props.role === "status");
 
   let root = render();
-  assert.equal(checks, 0);
-  assert.ok(status(root).props.children.includes("Not checked"));
-  button(root, "Apply brightness").props.onClick();
-  await new Promise(setImmediate);
-  root = render();
-  assert.equal(checks, 0);
-  assert.ok(status(root).props.children.includes("Not checked"));
-
-  button(root, "Check device").props.onClick();
-  await new Promise(setImmediate);
-  root = render();
-  assert.equal(checks, 1);
-  assert.match(status(root).props.children[1], /^Online at last check/);
-
-  result = { ok: false, error: "Could not reach the device." };
-  button(root, "Check device").props.onClick();
-  await new Promise(setImmediate);
-  root = render();
-  assert.equal(checks, 2);
-  assert.match(status(root).props.children[1], /^Not confirmed/);
-  assert.equal(find(root, node => node.props.role === "alert").props.children[0], result.error);
-
-  let resolveCheck;
-  deferredCheck = () => new Promise(resolve => { resolveCheck = resolve; });
-  button(root, "Check device").props.onClick();
-  root = render();
-  assert.match(status(root).props.children[1], /Checking device/);
-  assert.equal(button(root, "Check device").props.disabled, true);
-  assert.equal(timers.size, 1);
-  const timer = [...timers.values()][0];
-  assert.equal(timer.delay, 15000);
-  timer.callback();
-  await new Promise(setImmediate);
-  root = render();
-  assert.match(status(root).props.children[1], /^Not confirmed/);
-  assert.match(find(root, node => node.props.role === "alert").props.children[0], /powered on.*Wi-Fi/);
-  assert.equal(button(root, "Check device").props.disabled, false);
-  assert.equal(timers.size, 0);
-  resolveCheck({ ok: true });
-  await new Promise(setImmediate);
-  root = render();
-  assert.match(status(root).props.children[1], /^Not confirmed/);
-  deferredCheck = undefined;
-  result = { ok: true };
-  button(root, "Check device").props.onClick();
+  const cleanup = effects[0]();
+  assert.match(status(root).props.children[1], /Checking light/);
+  assert.equal(button(root, "Reading…").props.disabled, true);
+  assert.ok(!button(root, "Check device"));
+  pending.shift()({ ok: true, state: { color: "#123456", brightness: 25, brightnessRaw: 64, threshold: 150, ldrEnabled: true } });
   await new Promise(setImmediate);
   root = render();
   assert.match(status(root).props.children[1], /^Online at last check/);
-  let resolveBrightness;
-  deferredBrightness = () => new Promise(resolve => { resolveBrightness = resolve; });
-  button(root, "Apply brightness").props.onClick();
+  assert.ok(find(root, node => node.type === "h3" && node.props.children === "Your light"));
+  button(root, "Refresh").props.onClick();
   root = render();
-  const checksBefore = checks;
-  assert.equal(button(root, "Check device").props.disabled, false);
-  button(root, "Check device").props.onClick();
+  assert.match(status(root).props.children[1], /Checking light/);
+  assert.equal(button(root, "Reading…").props.disabled, true);
+  pending.shift()({ ok: false, error: "Device unavailable" });
   await new Promise(setImmediate);
-  assert.equal(checks, checksBefore + 1);
-  resolveBrightness({ ok: true });
+  root = render();
+  assert.equal(status(root).props.children[1], "Not confirmed");
+  assert.equal(find(root, node => node.props.role === "alert").props.children, "Device unavailable");
+  button(root, "Refresh").props.onClick();
+  pending.shift()({ ok: false, error: "Log in to read device settings." });
   await new Promise(setImmediate);
+  root = render();
+  assert.ok(find(find(root, node => node.props.role === "alert"), node => node.props.href === "/login"));
+  button(root, "Refresh").props.onClick();
+  pending.shift()({ ok: true, state: { color: "#abcdef", brightness: 50, brightnessRaw: 128, threshold: 250, ldrEnabled: false } });
+  await new Promise(setImmediate);
+  root = render();
+  assert.match(status(root).props.children[1], /^Online at last check/);
+  assert.ok(!find(root, node => node.props.role === "alert"));
+  cleanup();
 });
 
 test("lighting settings load from the device without overwriting edits made while waiting", async () => {
@@ -178,7 +136,7 @@ test("lighting settings load from the device without overwriting edits made whil
   assert.equal(input(root, "brightness").props.value, 75);
   assert.equal(input(root, "ldr-threshold").props.value, 300);
   const refresh = find(root, node => node.type === "button" &&
-    Array.isArray(node.props.children) && node.props.children.includes("Refresh settings"));
+    Array.isArray(node.props.children) && node.props.children.includes("Refresh"));
   refresh.props.onClick();
   pending.shift()({ ok: true, state: { color: "#abcdef", brightness: 50, brightnessRaw: 128, threshold: 250 } });
   await new Promise(setImmediate);
@@ -187,7 +145,7 @@ test("lighting settings load from the device without overwriting edits made whil
   assert.equal(input(root, "brightness").props.value, 50);
   assert.equal(input(root, "ldr-threshold").props.value, 250);
   find(root, node => node.type === "button" && Array.isArray(node.props.children) &&
-    node.props.children.includes("Refresh settings")).props.onClick();
+    node.props.children.includes("Refresh")).props.onClick();
   pending.shift()({ ok: false, error: "Device unavailable" });
   await new Promise(setImmediate);
   root = render();
@@ -293,7 +251,7 @@ test("automatic lighting buttons follow verified device mode, not published comm
   root = render();
   assert.equal(enabled(root).props.disabled, true);
   assert.equal(disabled(root).props.disabled, true);
-  button(root, "Refresh settings").props.onClick();
+  button(root, "Refresh").props.onClick();
   pending.shift()(snapshot(null));
   await new Promise(setImmediate);
   root = render();
@@ -418,5 +376,12 @@ test("dark level preview and save follow the last verified device setting", asyn
   assert.ok(!marker(root));
   assert.ok(!text(root).includes("Not saved yet"));
   assert.match(text(root), /dark level could not be verified/);
+  button(root, "Save dark level").props.onClick();
+  await new Promise(setImmediate);
+  root = render();
+  assert.match(text(root), /Checking light/);
+  assert.ok(!text(root).includes("Device unavailable"));
+  pending.shift()(snapshot(600));
+  await new Promise(setImmediate);
   cleanup();
 });

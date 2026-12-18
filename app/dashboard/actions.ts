@@ -2,30 +2,8 @@
 
 import mqtt, { type MqttClient } from "mqtt";
 import { getAuthMode, getDeviceKey, isLoggedIn, LOGIN_REQUIRED, requireCommandAccess } from "@/lib/auth";
-import { readLightingState, verifyDeviceKey } from "@/lib/device-auth";
+import { readLightingState } from "@/lib/device-auth";
 import { publishMqttCommand } from "@/lib/mqtt-command";
-
-export async function checkDeviceOnline() {
-  const denied = await requireCommandAccess();
-  if (denied) return denied;
-  let key: Buffer;
-  try {
-    key = await getDeviceKey();
-  } catch {
-    return { ok: false, error: "Log in to check the device connection." };
-  }
-  try {
-    if (!await verifyDeviceKey(key)) {
-      return { ok: false, error: "The device response could not be verified. Try logging in again." };
-    }
-    return { ok: true };
-  } catch (error) {
-    console.error("[mqtt] device connection check failed", error);
-    return { ok: false, error: "Could not reach the device. Check that your light is powered on and connected to Wi-Fi. The lighting service may also be unavailable." };
-  } finally {
-    key.fill(0);
-  }
-}
 
 export async function getLightingState() {
   let key: Buffer;

@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-export type IconName = "leaf" | "home" | "bulb" | "automation" | "energy" | "sensors" | "settings" | "info" | "school" | "pulse" | "sun" | "target" | "sync" | "battery" | "wifi" | "hand" | "palette" | "clock" | "motion" | "check" | "menu" | "close" | "logIn" | "logOut";
+export type IconName = "leaf" | "home" | "bulb" | "automation" | "energy" | "sensors" | "settings" | "info" | "school" | "pulse" | "sun" | "target" | "sync" | "battery" | "wifi" | "hand" | "palette" | "clock" | "motion" | "check" | "menu" | "close" | "logIn" | "logOut" | "eye" | "eyeOff" | "lock";
 const paths: Record<IconName, React.ReactNode> = {
   leaf: <><path d="M21 3C9 3 2 7 5 16c8 5 16-2 16-13Z" fill="currentColor" stroke="none"/><path d="M3 21 16 8" stroke="#047c68"/></>,
   home: <><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3Z"/><path d="M8 7v-3"/></>,
@@ -24,6 +24,9 @@ const paths: Record<IconName, React.ReactNode> = {
   check: <path d="m5 12 4 4L19 6"/>,
   menu: <path d="M3 6h18M3 12h18M3 18h18"/>,
   close: <path d="m5 5 14 14M5 19 19 5"/>,
+  eye: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></>,
+  eyeOff: <><path d="M3 3l18 18M10.6 6.1A12 12 0 0 1 12 6c6.5 0 10 6 10 6a13 13 0 0 1-3 3.4M6.3 6.9A13.5 13.5 0 0 0 2 12s3.5 6 10 6c1.8 0 3.3-.5 4.7-1.2"/><path d="M10 10a3 3 0 0 0 4 4"/></>,
+  lock: <><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></>,
   logIn: <><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></>,
   logOut: <><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="m14 17 5-5-5-5"/><path d="M19 12H7"/></>,
 };
