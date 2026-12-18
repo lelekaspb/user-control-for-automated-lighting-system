@@ -112,15 +112,15 @@ export default function WifiSettings() {
     {feedback && <div className={`feedback settings-feedback ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}><Icon name={feedback.error ? "info" : "check"} size={21}/><span>{feedback.text}{feedback.error && feedback.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</span></div>}
     <div className="settings-grid">
       <section className="card control-card wifi-card" aria-labelledby="wifi-add-title">
-        <div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="wifi-add-title">Add a network</h3><p>Save a network for the device to use later</p></div></div>
+        <div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="wifi-add-title">Save a network for later</h3><p>When it starts, the device tries its saved networks. It won&apos;t check these details or switch networks now.</p></div></div>
         <form className="wifi-form" onSubmit={add}>
           <label htmlFor="wifi-ssid">Network name (SSID)</label>
-          <input id="wifi-ssid" value={ssid} onChange={event => setSsid(event.target.value)} required disabled={busy} autoComplete="off"/>
+          <input id="wifi-ssid" value={ssid} onChange={event => setSsid(event.target.value)} aria-describedby="wifi-ssid-hint" required disabled={busy} autoComplete="off"/>
+          <p id="wifi-ssid-hint">Type it exactly as it appears on your phone or router, including capital letters.</p>
           <label htmlFor="wifi-password">Wi-Fi password</label>
-          <input id="wifi-password" type="password" value={password} onChange={event => setPassword(event.target.value)} required disabled={busy} autoComplete="new-password"/>
-          <p>These details are for later; your device won&apos;t check them or switch networks now.</p>
-          <p>Your password passes through the service that connects this app to your device. Use a service you trust and open this page over HTTPS. A secure connection to the service is required.</p>
-          <button className="button primary" disabled={busy} type="submit">Add network</button>
+          <input id="wifi-password" type="password" value={password} onChange={event => setPassword(event.target.value)} aria-describedby="wifi-password-hint" required disabled={busy} autoComplete="new-password"/>
+          <p id="wifi-password-hint">8–63 characters, as set on your router.</p>
+          <button className="button primary" disabled={busy} type="submit">Save network</button>
         </form>
       </section>
       <section className="card control-card wifi-card" aria-labelledby="wifi-forget-title">

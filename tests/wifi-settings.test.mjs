@@ -232,6 +232,11 @@ test("the UI requires a password and confirmation before removing networks", asy
   assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-password").props.required, true);
   const input = (root, id) => find(root, node => node.type === "input" && node.props.id === id);
   const form = (root, id) => find(root, node => node.type === "form" && find(node, child => child.type === "input" && child.props.id === id));
+  assert.ok(button(root, "Save network"));
+  const hint = input(root, "wifi-ssid").props["aria-describedby"];
+  assert.ok(find(root, node => node.type === "p" && node.props.id === hint));
+  const passwordHint = input(root, "wifi-password").props["aria-describedby"];
+  assert.equal(find(root, node => node.type === "p" && node.props.id === passwordHint).props.children, "8–63 characters, as set on your router.");
   input(root, "wifi-ssid").props.onChange({ target: { value: "Home" } });
   input(root, "wifi-password").props.onChange({ target: { value: "password" } });
   root = render();

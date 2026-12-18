@@ -18,7 +18,7 @@ export async function addWifiNetwork(ssid: string, password: string) {
       ssid.includes("\0") || password.includes("\0") ||
       Buffer.byteLength(ssid) < 1 || Buffer.byteLength(ssid) > 32 ||
       Buffer.byteLength(password) < 8 || Buffer.byteLength(password) > 63) {
-    return { ok: false, error: "Use a network name of 1–32 bytes and a password of 8–63 bytes." };
+    return { ok: false, error: "Use a network name of 1–32 characters and a password of 8–63 characters. Accented letters and emoji count as more than one." };
   }
   const value = JSON.stringify({ ssid, pass: password });
   // The firmware's 256-byte buffer includes the signed payload and terminator.
