@@ -125,7 +125,8 @@ test("password change verifies the device before updating the current session", 
 
 test("password change rejects invalid, unauthorized, insecure and stale requests before publishing", async () => {
   const harness = createHarness();
-  assert.equal((await harness.actions.changeAccessPassword(oldPassword, "", "")).ok, false);
+  assert.match((await harness.actions.changeAccessPassword(oldPassword, "", "")).error, /8–64 characters/);
+  assert.match((await harness.actions.changeAccessPassword(oldPassword, "😀".repeat(17), "😀".repeat(17))).error, /count as more than one/);
   assert.equal((await harness.actions.changeAccessPassword(oldPassword, newPassword, "mismatch")).ok, false);
   assert.equal((await harness.actions.changeAccessPassword(oldPassword, oldPassword, oldPassword)).ok, false);
   harness.env.MQTT_URL = "mqtt://test";
@@ -170,7 +171,7 @@ test("verification retries after delivery and distinguishes a session update fai
   assert.equal(sessionFailure.getSession(), undefined);
 });
 
-test("the password form does not submit until requested and clears fields after success", async () => {
+test("the password form requires confirmation and clears fields after success", async () => {
   const states = [];
   let stateIndex = 0;
   const react = {
@@ -213,11 +214,30 @@ test("the password form does not submit until requested and clears fields after 
     input.props.onChange({ target: { value } });
   }
   root = render();
-  await find(root, node => node.type === "form").props.onSubmit({ preventDefault() {} });
+  find(root, node => node.type === "form").props.onSubmit({ preventDefault() {} });
+  root = render();
+  const button = (label) => find(root, node => node.type === "button" && node.props.children === label);
+  assert.equal(calls.length, 0);
+  assert.ok(button("Confirm password change"));
+  button("Cancel").props.onClick();
+  root = render();
+  assert.ok(!button("Confirm password change"));
+  assert.equal(calls.length, 0);
+  find(root, node => node.type === "form").props.onSubmit({ preventDefault() {} });
+  root = render();
+  find(root, node => node.type === "input" && node.props.id === "access-new").props.onChange({ target: { value: newPassword } });
+  root = render();
+  assert.ok(!button("Confirm password change"));
+  find(root, node => node.type === "form").props.onSubmit({ preventDefault() {} });
+  root = render();
+  button("Confirm password change").props.onClick();
+  button("Confirm password change").props.onClick();
+  await new Promise(setImmediate);
   assert.deepEqual(calls, [[oldPassword, newPassword, newPassword]]);
   root = render();
   for (const id of ["access-current", "access-new", "access-confirm"]) {
     assert.equal(find(root, node => node.type === "input" && node.props.id === id).props.value, "");
   }
-  assert.match(find(root, node => node.props.role === "status").props.children, /Password changed/);
+  assert.equal(find(root, node => node.props.role === "status").props.children,
+    "Password changed. Other browsers and devices must log in again with the new password to control the lights.");
 });

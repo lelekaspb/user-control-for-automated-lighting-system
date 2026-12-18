@@ -17,7 +17,7 @@ export async function changeAccessPassword(current: string, next: string, confir
       current.includes("\0") || next.includes("\0") ||
       Buffer.byteLength(current) < 8 || Buffer.byteLength(current) > 64 ||
       Buffer.byteLength(next) < 8 || Buffer.byteLength(next) > 64) {
-    return { ok: false, error: "Passwords must be between 8 and 64 bytes." };
+    return { ok: false, error: "Passwords must be 8–64 characters. Some characters, such as accented letters and emoji, count as more than one." };
   }
   if (next !== confirmation) return { ok: false, error: "The new passwords do not match." };
   if (current === next) return { ok: false, error: "Choose a different new password." };

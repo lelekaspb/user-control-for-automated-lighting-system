@@ -10,13 +10,21 @@ export default function AccessPasswordSettings() {
   const [next, setNext] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingChange, setPendingChange] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
   const inFlight = useRef(false);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function requestChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || pendingChange) return;
+    setFeedback(null);
+    setPendingChange(true);
+  }
+
+  async function confirmChange() {
+    if (inFlight.current || !pendingChange) return;
     inFlight.current = true;
+    setPendingChange(false);
     setBusy(true);
     setFeedback(null);
     try {
@@ -25,7 +33,7 @@ export default function AccessPasswordSettings() {
         setCurrent("");
         setNext("");
         setConfirmation("");
-        setFeedback({ error: false, text: "Password changed. You can continue using this session." });
+        setFeedback({ error: false, text: "Password changed. Other browsers and devices must log in again with the new password to control the lights." });
       } else {
         setFeedback({ error: true, text: result.error ?? "The password change could not be confirmed." });
       }
@@ -39,16 +47,21 @@ export default function AccessPasswordSettings() {
 
   return <section className="card control-card wifi-card" aria-labelledby="access-password-title">
     <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="access-password-title">Access password</h3><p>Change the password used to log in</p></div></div>
-    <form className="wifi-form" onSubmit={submit}>
+    <form className="wifi-form" onSubmit={requestChange}>
       <label htmlFor="access-current">Current password</label>
-      <input id="access-current" type="password" autoComplete="current-password" required disabled={busy} value={current} onChange={event => setCurrent(event.target.value)}/>
+      <input id="access-current" type="password" autoComplete="current-password" required disabled={busy} value={current} onChange={event => { setCurrent(event.target.value); setPendingChange(false); }}/>
       <label htmlFor="access-new">New password</label>
-      <input id="access-new" type="password" autoComplete="new-password" required disabled={busy} value={next} onChange={event => setNext(event.target.value)}/>
+      <input id="access-new" type="password" autoComplete="new-password" aria-describedby="access-password-hint" required disabled={busy} value={next} onChange={event => { setNext(event.target.value); setPendingChange(false); }}/>
+      <p id="access-password-hint">8–64 characters. Letters with accents and emoji count as more than one.</p>
       <label htmlFor="access-confirm">Confirm new password</label>
-      <input id="access-confirm" type="password" autoComplete="new-password" required disabled={busy} value={confirmation} onChange={event => setConfirmation(event.target.value)}/>
-      <p>Use 8–64 bytes. Upload the updated device software before using this feature; the device must be online to confirm the change.</p>
-      <p>Other signed-in sessions can still view pages until they expire, but their device commands will no longer work.</p>
-      <button className="button primary" disabled={busy} type="submit">{busy ? "Changing password…" : "Change password"}</button>
+      <input id="access-confirm" type="password" autoComplete="new-password" required disabled={busy} value={confirmation} onChange={event => { setConfirmation(event.target.value); setPendingChange(false); }}/>
+      <p>Your lighting device must be online to change the password.</p>
+      <button className="button primary" disabled={busy} type="submit">{busy ? "Changing password…" : "Change password…"}</button>
+      {pendingChange && <div className="wifi-confirm" role="group" aria-labelledby="password-change-confirm-title">
+        <strong id="password-change-confirm-title">Change your password?</strong>
+        <p>Other browsers and devices will need to log in again with the new password to control the lights.</p>
+        <div className="wifi-actions"><button type="button" className="button primary" disabled={busy} onClick={() => void confirmChange()}>Confirm password change</button><button type="button" className="button subtle" disabled={busy} onClick={() => setPendingChange(false)}>Cancel</button></div>
+      </div>}
       {feedback && <div className={`feedback ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}>{feedback.text}</div>}
     </form>
   </section>;
