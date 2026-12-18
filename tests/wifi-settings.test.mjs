@@ -193,8 +193,12 @@ test("the UI requires a password and confirmation before removing networks", asy
     },
   };
   const calls = [];
+  const addCalls = [];
+  let addSucceeds = false;
+  let forgetSucceeds = false;
   const actions = {
-    forgetWifiNetwork: async value => { calls.push(value); return { ok: true }; },
+    addWifiNetwork: async (name, password) => { addCalls.push([name, password]); return { ok: addSucceeds }; },
+    forgetWifiNetwork: async value => { calls.push(value); return { ok: forgetSucceeds }; },
     forgetAllWifiNetworks: async () => { calls.push("all"); return { ok: true }; },
     getSavedWifiNetworks: async () => ({ ok: true, networks: ["Guest", "Home"] }),
     getCurrentWifiNetwork: async () => ({ ok: true, current: "Guest" }),
@@ -226,6 +230,23 @@ test("the UI requires a password and confirmation before removing networks", asy
     "wifi-add-title", "wifi-forget-title", "wifi-saved-title",
   ]);
   assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-password").props.required, true);
+  const input = (root, id) => find(root, node => node.type === "input" && node.props.id === id);
+  const form = (root, id) => find(root, node => node.type === "form" && find(node, child => child.type === "input" && child.props.id === id));
+  input(root, "wifi-ssid").props.onChange({ target: { value: "Home" } });
+  input(root, "wifi-password").props.onChange({ target: { value: "password" } });
+  root = render();
+  form(root, "wifi-ssid").props.onSubmit({ preventDefault() {} });
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(input(root, "wifi-ssid").props.value, "Home");
+  assert.equal(input(root, "wifi-password").props.value, "password");
+  addSucceeds = true;
+  form(root, "wifi-ssid").props.onSubmit({ preventDefault() {} });
+  await new Promise(setImmediate);
+  root = render();
+  assert.deepEqual(addCalls, [["Home", "password"], ["Home", "password"]]);
+  assert.equal(input(root, "wifi-ssid").props.value, "");
+  assert.equal(input(root, "wifi-password").props.value, "");
   find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.onChange({ target: { value: "Home" } });
   root = render();
   find(root, node => node.type === "form" && find(node, child => child.type === "input" && child.props.id === "wifi-forget")).props.onSubmit({ preventDefault() {} });
@@ -241,13 +262,24 @@ test("the UI requires a password and confirmation before removing networks", asy
   await new Promise(setImmediate);
   assert.deepEqual(calls, ["Home"]);
   root = render();
-  button(root, "Forget all…").props.onClick();
-  root = render();
-  assert.deepEqual(calls, ["Home"]);
+  assert.equal(input(root, "wifi-forget").props.value, "Home");
+  assert.ok(button(root, "Confirm removal"));
+  forgetSucceeds = true;
   button(root, "Confirm removal").props.onClick();
   await new Promise(setImmediate);
-  assert.deepEqual(calls, ["Home", "all"]);
   root = render();
+  assert.deepEqual(calls, ["Home", "Home"]);
+  assert.equal(input(root, "wifi-forget").props.value, "");
+  input(root, "wifi-forget").props.onChange({ target: { value: "Other" } });
+  root = render();
+  button(root, "Forget all…").props.onClick();
+  root = render();
+  assert.deepEqual(calls, ["Home", "Home"]);
+  button(root, "Confirm removal").props.onClick();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ["Home", "Home", "all"]);
+  root = render();
+  assert.equal(input(root, "wifi-forget").props.value, "");
   assert.ok(!button(root, "Confirm removal"));
   button(root, "Load saved networks").props.onClick();
   await new Promise(setImmediate);
@@ -259,17 +291,17 @@ test("the UI requires a password and confirmation before removing networks", asy
   root = render();
   assert.equal(focused, true);
   assert.equal(find(root, node => node.type === "input" && node.props.id === "wifi-forget").props.value, "Guest");
-  assert.deepEqual(calls, ["Home", "all"]);
+  assert.deepEqual(calls, ["Home", "Home", "all"]);
   const homeRow = find(root, node => node.type === "li" && find(node, child => child.type === "span" && child.props.children[0] === "Home"));
   const connect = button(homeRow, "Connect…");
   connect.props.onClick();
   root = render();
   assert.ok(button(root, "Confirm connection"));
-  assert.deepEqual(calls, ["Home", "all"]);
+  assert.deepEqual(calls, ["Home", "Home", "all"]);
   button(root, "Confirm connection").props.onClick();
   await new Promise(setImmediate);
   root = render();
-  assert.deepEqual(calls, ["Home", "all", "connect:Home"]);
+  assert.deepEqual(calls, ["Home", "Home", "all", "connect:Home"]);
   const connectedRow = find(root, node => node.type === "li" && find(node, child => child.type === "span" && child.props.children[0] === "Home"));
   assert.ok(find(connectedRow, node => node.type === "strong" && node.props.children === " (last reported current)"));
 });

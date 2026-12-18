@@ -43,6 +43,7 @@ export default function WifiSettings() {
     void run(async () => {
       const result = await addWifiNetwork(ssid, password);
       if (result.ok) {
+        setSsid("");
         setPassword("");
         setFeedback({ error: false, text: "Add command published. The device has not confirmed it; refresh the report after it processes the command." });
       } else {
@@ -97,6 +98,7 @@ export default function WifiSettings() {
         ? await forgetAllWifiNetworks()
         : await forgetWifiNetwork(pendingRemoval.ssid);
       if (result.ok) {
+        setForgetSsid("");
         setPendingRemoval(null);
         setFeedback({ error: false, text: "Forget command published. The device has not confirmed it; refresh the report after it processes the command." });
       } else {
