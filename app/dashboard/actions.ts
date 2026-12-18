@@ -97,7 +97,7 @@ export async function setLdrEnabled(enabled: boolean) {
     return { ok: false, error: "Invalid automatic lighting setting" };
   }
   try {
-    await publishMqttCommand("esp32/ldr/enabled", enabled ? "1" : "0", true);
+    await publishMqttCommand("esp32/ldr/enabled", enabled ? "1" : "0", false);
     return { ok: true };
   } catch (err) {
     console.error("[mqtt] automatic lighting publish failed", err);

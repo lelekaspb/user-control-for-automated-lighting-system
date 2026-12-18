@@ -7,7 +7,7 @@ import { checkDeviceOnline, getBatteryStatus, getLightingState, setBrightness, s
 import { simulateLightsOn } from "./thresholdSimulation";
 
 type Connection = "unchecked" | "checking" | "connected" | "unknown";
-type LightingState = { color: string; brightness: number; brightnessRaw: number; threshold: number };
+type LightingState = { color: string; brightness: number; brightnessRaw: number; threshold: number; ldrEnabled: boolean | null };
 const CONNECTION_TIMEOUT_MS = 15000;
 const CONNECTION_UNAVAILABLE = "Could not confirm the device connection. Check that the ESP32 is powered on and connected to Wi-Fi. The lighting service may also be unavailable.";
 
@@ -112,12 +112,14 @@ export default function LightControls() {
       }
       const state = result.state;
       setDeviceSettings(state);
+      setSettingsError(null);
       if (editVersions.current.color === versions.color) setColorValue(state.color);
       if (editVersions.current.brightness === versions.brightness) setBrightnessValue(state.brightness);
       if (editVersions.current.threshold === versions.threshold) {
         setLdrThresholdValue(state.threshold);
         setPreviewLightsOn(previous => simulateLightsOn(previous, previewAmbientRef.current, state.threshold));
       }
+      return state;
     } catch {
       if (!settingsMounted.current || request !== settingsRequest.current) return;
       setDeviceSettings(null);
@@ -137,8 +139,10 @@ export default function LightControls() {
   }, [refreshSettings]);
 
   function requestSettingsRefresh() {
+    if (busy.current) return;
     setLoadingSettings(true);
     setSettingsError(null);
+    setAutomationMessage(null);
     void refreshSettings();
   }
 
@@ -193,19 +197,26 @@ export default function LightControls() {
     } finally { busy.current = false; setSending(false); }
   }
   async function applyLdrEnabled(enabled: boolean) {
-    if (busy.current) return;
+    if (busy.current || loadingSettings || deviceSettings?.ldrEnabled == null || deviceSettings.ldrEnabled === enabled) return;
     busy.current = true;
     setSending(true);
+    setLoadingSettings(true);
     setMessage(null);
     setAutomationMessage({ error: false, text: "Sending request…" });
     try {
       const result = await setLdrEnabled(enabled);
-      setAutomationMessage({
-        error: !result.ok,
-        text: result.ok ? `${enabled ? "Enable" : "Disable"} command published. Device confirmation is not available.` : result.error ?? "Automatic lighting command failed.",
-      });
+      setAutomationMessage({ error: !result.ok, text: result.ok ? "Command published. Reading device setting…" : result.error ?? "Automatic lighting command failed." });
+      const state = await refreshSettings();
+      if (result.ok) {
+        setAutomationMessage(state?.ldrEnabled === enabled
+          ? { error: false, text: `Automatic lighting ${enabled ? "enabled" : "disabled"} at last verification.` }
+          : { error: true, text: state?.ldrEnabled == null ? "Command published, but the device setting could not be verified. Refresh settings to try again." : "Command published, but the device reported a different setting." });
+      }
     } catch {
-      setAutomationMessage({ error: true, text: "The automatic lighting request failed. Please try again." });
+      setDeviceSettings(null);
+      setSettingsError("Could not verify device settings. Refresh settings to try again.");
+      setLoadingSettings(false);
+      setAutomationMessage({ error: true, text: "The automatic lighting request failed. Please refresh settings and try again." });
     } finally { busy.current = false; setSending(false); }
   }
   function changeThreshold(value: number) {
@@ -249,7 +260,7 @@ export default function LightControls() {
     <section className="card connection-card" aria-labelledby="connection-title"><div className="card-heading"><span className="icon-tile"><Icon name="wifi" size={28}/></span><div><h3 id="connection-title">Device connection</h3><p>Check whether your ESP32 is reachable</p></div></div><div className="connection-actions"><span className={`connection-badge ${connection}`} role="status"><span/>{connection === "connected" ? `Online at last check${checkedAt ? ` · ${checkedAt}` : ""}` : connection === "checking" ? "Checking device (up to 15 seconds)…" : connection === "unchecked" ? "Not checked" : `Not confirmed${checkedAt ? ` · ${checkedAt}` : ""}`}</span><button className="button subtle" disabled={connection === "checking"} onClick={() => void recheck()}><Icon name="sync" size={17}/>Check device</button></div>{connectionError && <p className="connection-error" role="alert">{connectionError}{connectionError === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}<p className="connection-note">Checks only when requested. A verified response confirms the ESP32 was reachable over Wi-Fi through the lighting service at that moment; it does not confirm that a light command was applied.</p></section>
     <section className="card connection-card" aria-labelledby="device-settings-title">
       <div className="card-heading"><span className="icon-tile"><Icon name="settings" size={28}/></span><div><h3 id="device-settings-title">Device settings</h3><p>Authenticated snapshot from the ESP32</p></div></div>
-      <div className="connection-actions"><button className="button subtle" disabled={loadingSettings} onClick={requestSettingsRefresh}><Icon name="sync" size={17}/>{loadingSettings ? "Reading…" : "Refresh settings"}</button></div>
+      <div className="connection-actions"><button className="button subtle" disabled={loadingSettings || sending} onClick={requestSettingsRefresh}><Icon name="sync" size={17}/>{loadingSettings ? "Reading…" : "Refresh settings"}</button></div>
       {settingsError ? <p className="connection-error" role="alert">{settingsError}</p> : deviceSettings ? <p className="connection-note" role="status">Last verified: colour {deviceSettings.color.toUpperCase()}, brightness {deviceSettings.brightnessRaw}/255 (about {deviceSettings.brightness}%), dark threshold {deviceSettings.threshold}.</p> : <p className="connection-note" role="status">Reading device settings…</p>}
       <p className="connection-note">Controls are selections; the snapshot is from the last read and does not confirm later commands. Refresh to read the device again.</p>
     </section>
@@ -318,10 +329,10 @@ export default function LightControls() {
           <p>Enable automatic lighting to turn the strip on when it gets dark and off when it gets brighter.</p>
           <p>Disable it to turn the strip off and keep it off, even when it&apos;s dark.</p>
           <div className="automation-actions">
-            <button className="button primary" disabled={sending} onClick={() => void applyLdrEnabled(true)}>Enable automatic lighting</button>
-            <button className="button subtle" disabled={sending} onClick={() => void applyLdrEnabled(false)}>Disable automatic lighting</button>
+            <button className="button primary" disabled={sending || loadingSettings || deviceSettings?.ldrEnabled == null || deviceSettings.ldrEnabled} onClick={() => void applyLdrEnabled(true)}>Enable automatic lighting</button>
+            <button className="button subtle" disabled={sending || loadingSettings || deviceSettings?.ldrEnabled == null || !deviceSettings.ldrEnabled} onClick={() => void applyLdrEnabled(false)}>Disable automatic lighting</button>
           </div>
-          <p className="automation-note">The current device setting is not available in the dashboard. The device may return to its startup setting after a restart.</p>
+          <p className="automation-note" role="status">{loadingSettings ? "Reading automatic lighting mode…" : deviceSettings?.ldrEnabled == null ? "Automatic lighting mode could not be verified. Refresh settings; older firmware must be updated." : `Last verified mode: ${deviceSettings.ldrEnabled ? "enabled" : "disabled"}. If you change it from another browser or app, select Refresh settings to see the latest mode.`}</p>
           {automationMessage && <p className={`automation-feedback ${automationMessage.error ? "error" : ""}`} role={automationMessage.error ? "alert" : "status"}>{automationMessage.text}{automationMessage.error && automationMessage.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</p>}
         </div>
       </section>

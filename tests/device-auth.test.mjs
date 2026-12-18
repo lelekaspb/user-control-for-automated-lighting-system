@@ -61,9 +61,11 @@ test("MQTT device challenge verifies the password and rejects invalid responses"
           requests.push(request);
           const id = request.slice(0, 32);
           if (topic === "esp32/state/request") {
-            const values = response === "out-of-range" ? "256,128,1|128|220" : "255,128,1|128|220";
+            const values = response === "out-of-range" ? "256,128,1|128|220|1"
+              : response === "legacy" ? "255,128,1|128|220"
+              : `255,128,1|128|220|${response === "disabled" ? "0" : response === "invalid-mode" ? "2" : "1"}`;
             const mac = createHmac("sha256", key).update(`state|${request}|${values}`).digest("hex");
-            const state = response === "tampered" ? `0,128,1|128|220|${mac}` : `${values}|${mac}`;
+            const state = response === "tampered" ? `255,128,1|128|220|0|${mac}` : `${values}|${mac}`;
             if (response === "retained-first") {
               socket.write(publish(`esp32/state/response/${id}`, "invalid", true));
             }
@@ -106,10 +108,16 @@ test("MQTT device challenge verifies the password and rejects invalid responses"
     });
     await t.test("lighting state is verified and converted without losing raw brightness", async () => {
       response = "retained-first";
-      assert.deepEqual(await readLightingState(key), { color: "#ff8001", brightness: 50, brightnessRaw: 128, threshold: 220 });
+      assert.deepEqual(await readLightingState(key), { color: "#ff8001", brightness: 50, brightnessRaw: 128, threshold: 220, ldrEnabled: true });
       await assert.rejects(readLightingState(Buffer.alloc(32)), /authentication failed/);
+      response = "disabled";
+      assert.equal((await readLightingState(key)).ldrEnabled, false);
+      response = "legacy";
+      assert.equal((await readLightingState(key)).ldrEnabled, null);
       response = "tampered";
       await assert.rejects(readLightingState(key), /authentication failed/);
+      response = "invalid-mode";
+      await assert.rejects(readLightingState(key), /Invalid lighting state response/);
       response = "out-of-range";
       await assert.rejects(readLightingState(key), /Invalid lighting state values/);
     });

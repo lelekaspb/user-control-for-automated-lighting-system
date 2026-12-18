@@ -96,16 +96,16 @@ export async function verifyDeviceKey(key: Buffer): Promise<boolean> {
   return verifyChallenge(key, request, macHex);
 }
 
-export async function readLightingState(key: Buffer): Promise<{ color: string; brightness: number; brightnessRaw: number; threshold: number }> {
+export async function readLightingState(key: Buffer): Promise<{ color: string; brightness: number; brightnessRaw: number; threshold: number; ldrEnabled: boolean | null }> {
   const { request, response } = await requestDeviceResponse(STATE_REQUEST_TOPIC, STATE_RESPONSE_PREFIX);
-  const match = /^(\d{1,3}),(\d{1,3}),(\d{1,3})\|(\d{1,3})\|(\d{1,4})\|([0-9a-f]{64})$/.exec(response);
+  const match = /^(\d{1,3}),(\d{1,3}),(\d{1,3})\|(\d{1,3})\|(\d{1,4})(?:\|([01]))?\|([0-9a-f]{64})$/.exec(response);
   if (!match) throw new Error("Invalid lighting state response");
-  const [, red, green, blue, brightness, threshold, macHex] = match;
+  const [, red, green, blue, brightness, threshold, ldrEnabled, macHex] = match;
   const values = [red, green, blue, brightness, threshold].map(Number);
   if (values.slice(0, 4).some(value => value > 255) || values[4] > 3995) {
     throw new Error("Invalid lighting state values");
   }
-  const payload = `${red},${green},${blue}|${brightness}|${threshold}`;
+  const payload = `${red},${green},${blue}|${brightness}|${threshold}${ldrEnabled === undefined ? "" : `|${ldrEnabled}`}`;
   const expected = createHmac("sha256", key).update(`state|${request}|${payload}`).digest();
   if (!timingSafeEqual(expected, Buffer.from(macHex, "hex"))) {
     throw new Error("Lighting state authentication failed");
@@ -115,5 +115,6 @@ export async function readLightingState(key: Buffer): Promise<{ color: string; b
     brightness: Math.round(values[3] * 100 / 255),
     brightnessRaw: values[3],
     threshold: values[4],
+    ldrEnabled: ldrEnabled === undefined ? null : ldrEnabled === "1",
   };
 }

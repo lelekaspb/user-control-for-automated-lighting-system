@@ -103,7 +103,7 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
     assert.match(counter, /^\d+$/);
     assert.equal(signature, createHmac("sha256", key).update(`${topic}|${value}|${counter}`).digest("hex"));
     assert.equal(options.qos, 1);
-    assert.equal(options.retain, index < 6);
+    assert.equal(options.retain, index < 4);
   }
 
   modules["@/lib/auth"].requireCommandAccess = async () => ({ ok: false, error: "Login required" });

@@ -194,3 +194,109 @@ test("lighting settings load from the device without overwriting edits made whil
   assert.equal(input(root, "brightness").props.value, 50);
   cleanup();
 });
+
+test("automatic lighting buttons follow verified device mode, not published commands", async () => {
+  const states = [];
+  const effects = [];
+  let stateIndex = 0;
+  const react = {
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], value => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
+    },
+    useRef(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = { current: initial };
+      return states[index];
+    },
+    useCallback(callback) { return callback; },
+    useEffect(effect) { effects.push(effect); },
+  };
+  const pending = [];
+  const commands = [];
+  let commandResult = { ok: true };
+  const source = readFileSync(new URL("../app/dashboard/LightControls.tsx", import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports, require: name => {
+    if (name === "react") return react;
+    if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
+    if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
+    if (name === "./actions") return {
+      getLightingState: () => new Promise(resolve => pending.push(resolve)),
+      setLdrEnabled: async enabled => { commands.push(enabled); return commandResult; },
+    };
+    throw new Error(`Unexpected module: ${name}`);
+  } });
+  function render() { stateIndex = 0; effects.length = 0; return exports.default(); }
+  function find(node, predicate) {
+    if (Array.isArray(node)) return node.map(child => find(child, predicate)).find(Boolean);
+    if (!node?.props) return null;
+    return predicate(node) ? node : find(node.props.children, predicate);
+  }
+  const button = (root, label) => find(root, node => node.type === "button" &&
+    (node.props.children === label || (Array.isArray(node.props.children) && node.props.children.includes(label))));
+  const snapshot = ldrEnabled => ({ ok: true, state: { color: "#123456", brightness: 25, brightnessRaw: 64, threshold: 150, ldrEnabled } });
+  const enabled = root => button(root, "Enable automatic lighting");
+  const disabled = root => button(root, "Disable automatic lighting");
+  let root = render();
+  const cleanup = effects[0]();
+  assert.equal(enabled(root).props.disabled, true);
+  assert.equal(disabled(root).props.disabled, true);
+  pending.shift()(snapshot(true));
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(enabled(root).props.disabled, true);
+  assert.equal(disabled(root).props.disabled, false);
+
+  disabled(root).props.onClick();
+  await new Promise(setImmediate);
+  root = render();
+  assert.deepEqual(commands, [false]);
+  assert.equal(enabled(root).props.disabled, true);
+  assert.equal(disabled(root).props.disabled, true);
+  pending.shift()(snapshot(false));
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(enabled(root).props.disabled, false);
+  assert.equal(disabled(root).props.disabled, true);
+
+  enabled(root).props.onClick();
+  await new Promise(setImmediate);
+  pending.shift()(snapshot(false));
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(enabled(root).props.disabled, false);
+  assert.equal(disabled(root).props.disabled, true);
+  assert.match(find(root, node => node.props.role === "alert").props.children[0], /different setting/);
+
+  commandResult = { ok: false, error: "Could not reach the broker" };
+  enabled(root).props.onClick();
+  await new Promise(setImmediate);
+  pending.shift()(snapshot(false));
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(enabled(root).props.disabled, false);
+  assert.equal(disabled(root).props.disabled, true);
+  assert.match(find(root, node => node.props.role === "alert").props.children[0], /broker/);
+
+  commandResult = { ok: true };
+  enabled(root).props.onClick();
+  await new Promise(setImmediate);
+  pending.shift()({ ok: false, error: "Device unavailable" });
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(enabled(root).props.disabled, true);
+  assert.equal(disabled(root).props.disabled, true);
+  button(root, "Refresh settings").props.onClick();
+  pending.shift()(snapshot(null));
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(enabled(root).props.disabled, true);
+  assert.equal(disabled(root).props.disabled, true);
+  cleanup();
+});
