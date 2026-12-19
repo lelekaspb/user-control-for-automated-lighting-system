@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import Icon from "../components/Icon";
+import { formatTime } from "@/lib/format-time";
 import { addWifiNetwork, connectWifiNetwork, forgetAllWifiNetworks, forgetWifiNetwork, getCurrentWifiNetwork, getSavedWifiNetworks } from "./actions";
 import AccessPasswordSettings from "./AccessPasswordSettings";
 
@@ -28,7 +29,7 @@ export default function WifiSettings() {
 
   const updateNetworks = useCallback((report: string[]) => {
     setNetworks(report);
-    setListLoadedAt(new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }));
+    setListLoadedAt(formatTime(new Date()));
   }, []);
 
   const run = useCallback(async (operation: () => Promise<void>) => {

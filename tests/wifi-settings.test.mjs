@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
+import { formatTime } from "../lib/format-time.ts";
 
 function createHarness() {
   const published = [];
@@ -284,6 +285,7 @@ test("the UI requires a password and confirmation before removing networks", asy
   runInNewContext(compiled, { exports, require: name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "@/lib/format-time") return { formatTime };
     if (name === "./actions") return actions;
     if (name === "./AccessPasswordSettings") return { __esModule: true, default: passwordExports.default };
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };

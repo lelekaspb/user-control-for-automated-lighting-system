@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
+import { formatTime } from "../lib/format-time.ts";
 
 function createActionsHarness() {
   const now = 1700001000;
@@ -162,6 +163,7 @@ test("battery card displays report age and errors without claiming online status
       if (name === "react/jsx-runtime") return jsxRuntime;
       if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
       if (name === "./thresholdSimulation") return {};
+      if (name === "@/lib/format-time") return { formatTime };
       if (name === "./actions") return { getBatteryStatus: async () => result };
       throw new Error(`Unexpected module: ${name}`);
     },
@@ -197,7 +199,7 @@ test("battery card displays report age and errors without claiming online status
   await new Promise(setImmediate);
   card = render();
   assert.match(text(card), /Updated 1 min ago/);
-  assert.ok(text(card).includes(new Date((now - 60) * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })));
+  assert.ok(text(card).includes(new Date((now - 60) * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })));
   assert.doesNotMatch(text(card), /may be offline/);
   result = { ...result, timestamp: now };
   nextCleanup();
@@ -260,7 +262,7 @@ test("battery card displays report age and errors without claiming online status
   nextCleanup = effect();
   await new Promise(setImmediate);
   card = render();
-  assert.match(find(card, node => node.props.className === "battery-error battery-warning battery-warning--critical").props.children, /not detected or voltage below 2.5 V/i);
+  assert.equal(find(card, node => node.props.className === "battery-error battery-warning battery-warning--critical").props.children, "Battery not detected. Check the battery and wiring.");
   assert.ok(!find(card, node => node.props.className === "battery-values"));
   assert.match(text(card), /Last update time unavailable/);
   result = { ok: false, error: "No report" };

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Icon from "../components/Icon";
 import Link from "next/link";
+import { formatTime } from "@/lib/format-time";
 import { getBatteryStatus, getLightingState, setBrightness, setColor, setLdrEnabled, setLdrThreshold } from "./actions";
 import { simulateLightsOn } from "./thresholdSimulation";
 
@@ -70,7 +71,7 @@ function BatteryStatus() {
     <div className="card-heading"><span className="icon-tile"><Icon name="battery" size={28}/></span><div><h3 id="battery-title">Battery</h3></div></div>
     <div className="battery-content" role="status">
       {error ? <p className="battery-error">{error}</p> : !reading ? <p>Loading battery report…</p> : <>
-        {reading.status === "low_voltage" ? <p className="battery-error battery-warning battery-warning--critical">Last report: battery not detected or voltage below 2.5 V — check battery and wiring.</p> : <>
+        {reading.status === "low_voltage" ? <p className="battery-error battery-warning battery-warning--critical">Battery not detected. Check the battery and wiring.</p> : <>
           <div className="battery-values">
             <div><span>Estimated charge</span><strong>{reading.percent}%</strong></div>
             <div><span>Voltage</span><strong>{reading.voltage.toFixed(2)} V</strong></div>
@@ -84,7 +85,7 @@ function BatteryStatus() {
         <p>
           {reading.timestamp === null ? <strong>Last update time unavailable</strong> : <>
             <strong>{reading.stale ? "Last update" : "Updated"} {reading.stale && reading.timestamp * 1000 > reading.checkedAt + 60000 ? "time is in the future" : batteryReportAge(reading.timestamp, reading.checkedAt)}</strong>
-            {" "}({new Date(reading.timestamp * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })})
+            {" "}({formatTime(new Date(reading.timestamp * 1000))})
           </>}.
           {reading.stale && <> The device may be offline or out of battery.{reading.timestamp !== null && reading.timestamp * 1000 > reading.checkedAt + 60000 && " Check the device clock."}</>}
         </p>
@@ -132,7 +133,7 @@ export default function LightControls() {
       }
       const state = result.state;
       setDeviceSettings(state);
-      setCheckedAt(new Date().toLocaleTimeString());
+      setCheckedAt(formatTime(new Date()));
       setSettingsError(null);
       if (editVersions.current.color === versions.color) setColorValue(state.color);
       if (editVersions.current.brightness === versions.brightness) setBrightnessValue(state.brightness);

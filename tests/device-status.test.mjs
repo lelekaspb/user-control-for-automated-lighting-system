@@ -5,6 +5,13 @@ import { runInNewContext } from "node:vm";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
 import { simulateLightsOn } from "../app/dashboard/thresholdSimulation.ts";
+import { formatTime } from "../lib/format-time.ts";
+
+test("displayed times use 24-hour hours and minutes", () => {
+  assert.equal(formatTime(new Date(2026, 0, 1, 0, 5)), "00:05");
+  assert.equal(formatTime(new Date(2026, 0, 1, 12, 9)), "12:09");
+  assert.equal(formatTime(new Date(2026, 0, 1, 22, 59)), "22:59");
+});
 
 test("light status follows the authenticated settings read", async () => {
   const states = [];
@@ -33,6 +40,7 @@ test("light status follows the authenticated settings read", async () => {
   runInNewContext(compiled, { exports, require: name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "@/lib/format-time") return { formatTime };
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
     if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
     if (name === "./actions") return {
@@ -59,7 +67,7 @@ test("light status follows the authenticated settings read", async () => {
   pending.shift()({ ok: true, state: { color: "#123456", brightness: 25, brightnessRaw: 64, threshold: 150, ldrEnabled: true } });
   await new Promise(setImmediate);
   root = render();
-  assert.match(status(root).props.children[1], /^Online at last check/);
+  assert.match(status(root).props.children[1], /^Online at last check · (?:[01]\d|2[0-3]):[0-5]\d$/);
   assert.ok(find(root, node => node.type === "h3" && node.props.children === "Your light"));
   button(root, "Refresh").props.onClick();
   root = render();
@@ -111,6 +119,7 @@ test("lighting settings load from the device without overwriting edits made whil
   runInNewContext(compiled, { exports, require: name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "@/lib/format-time") return { formatTime };
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
     if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
     if (name === "./actions") return { getLightingState: () => new Promise(resolve => pending.push(resolve)) };
@@ -183,6 +192,7 @@ test("automatic lighting buttons follow verified device mode, not published comm
   runInNewContext(compiled, { exports, require: name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "@/lib/format-time") return { formatTime };
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
     if (name === "./thresholdSimulation") return { simulateLightsOn: previous => previous };
     if (name === "./actions") return {
@@ -289,6 +299,7 @@ test("dark level preview and save follow the last verified device setting", asyn
   runInNewContext(compiled, { exports, require: name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "@/lib/format-time") return { formatTime };
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
     if (name === "./thresholdSimulation") return { simulateLightsOn };
     if (name === "./actions") return {
