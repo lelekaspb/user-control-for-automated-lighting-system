@@ -67,6 +67,12 @@ function BatteryStatus() {
     return () => { active = false; clearTimeout(timer); };
   }, []);
 
+  const reportAgeMs = reading?.timestamp != null ? reading.checkedAt - reading.timestamp * 1000 : null;
+  const oldReport = reportAgeMs !== null && reportAgeMs >= 3 * 60 * 1000;
+  const veryOldReport = reportAgeMs !== null && reportAgeMs > 10 * 60 * 1000;
+  const uncertainTime = reading?.timestamp === null || (reportAgeMs !== null && reportAgeMs < -60000);
+  const probablySwitchedOff = veryOldReport && reading?.status === "measured" && reading.percent < 10;
+
   return <section className="card control-card battery-card" aria-labelledby="battery-title">
     <div className="card-heading"><span className="icon-tile"><Icon name="battery" size={28}/></span><div><h3 id="battery-title">Battery</h3></div></div>
     <div className="battery-content" role="status">
@@ -78,16 +84,15 @@ function BatteryStatus() {
             <div><span>Current</span><strong>{reading.currentMa.toFixed(1)} mA</strong></div>
           </div>
           {reading.percent < 20 && <p className={`battery-warning ${reading.percent < 10 ? "battery-warning--critical" : "battery-warning--low"}`}>
-            {reading.stale && "Last report: "}
-            {reading.percent === 0 ? "Battery empty. Charge it to use the light." : reading.percent < 10 ? "Battery almost empty. The light may switch off soon." : "Battery low. The light needs sun or charging soon."}
+            {probablySwitchedOff ? "Last report showed an almost empty battery. The light has probably switched off." : reading.percent === 0 ? "Battery empty. Charge it to use the light." : reading.percent < 10 ? "Battery almost empty. The light may switch off soon." : "Battery low. The light needs sun or charging soon."}
           </p>}
         </>}
         <p>
           {reading.timestamp === null ? <strong>Last update time unavailable</strong> : <>
-            <strong>{reading.stale ? "Last update" : "Updated"} {reading.stale && reading.timestamp * 1000 > reading.checkedAt + 60000 ? "time is in the future" : batteryReportAge(reading.timestamp, reading.checkedAt)}</strong>
+            <strong>{oldReport || uncertainTime ? "Last update" : "Updated"} {uncertainTime ? "time is in the future" : batteryReportAge(reading.timestamp, reading.checkedAt)}</strong>
             {" "}({formatTime(new Date(reading.timestamp * 1000))})
           </>}.
-          {reading.stale && <> The device may be offline or out of battery.{reading.timestamp !== null && reading.timestamp * 1000 > reading.checkedAt + 60000 && " Check the device clock."}</>}
+          {(oldReport || uncertainTime) && !probablySwitchedOff && <> {veryOldReport ? "The device may be offline." : "The device may be offline or out of battery."}{reading.timestamp !== null && uncertainTime && " Check the device clock."}</>}
         </p>
         {reading.status === "measured" && <p>The charge is estimated from the battery voltage. It is not a safety monitor.</p>}
       </>}
@@ -108,7 +113,6 @@ export default function LightControls() {
   const [deviceSettings, setDeviceSettings] = useState<LightingState | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [loadingSettings, setLoadingSettings] = useState(true);
-  const colorInput = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const settingsRequest = useRef(0);
   const settingsMounted = useRef(false);
@@ -168,29 +172,19 @@ export default function LightControls() {
     void refreshSettings();
   }
 
-  // Preserve the original native change listener: publish a committed colour
-  // selection, while React onChange updates the local preview and RGB values.
-  useEffect(() => {
-    const input = colorInput.current;
-    if (!input) return;
-    const send = async () => {
-      if (busy.current) return;
-      busy.current = true;
-      editVersions.current.color++;
-      const selectedColor = input.value;
-      setColorValue(selectedColor);
-      setSending(true);
-      setMessage(null);
-      try {
-        const result = await setColor(selectedColor);
-        setMessage({ error: !result.ok, text: result.ok ? "Colour command published to the broker." : result.error ?? "Colour command failed." });
-      } catch {
-        setMessage({ error: true, text: "The colour request failed. Please try again." });
-      } finally { busy.current = false; setSending(false); }
-    };
-    input.addEventListener("change", send);
-    return () => input.removeEventListener("change", send);
-  }, []);
+  async function applyColor() {
+    if (busy.current) return;
+    busy.current = true;
+    editVersions.current.color++;
+    setSending(true);
+    setMessage(null);
+    try {
+      const result = await setColor(color);
+      setMessage({ error: !result.ok, text: result.ok ? "Colour command published to the broker." : result.error ?? "Colour command failed." });
+    } catch {
+      setMessage({ error: true, text: "The colour request failed. Please try again." });
+    } finally { busy.current = false; setSending(false); }
+  }
 
   async function applyBrightness() {
     if (busy.current) return;
@@ -271,7 +265,7 @@ export default function LightControls() {
     </section>
     <div className="controls-grid">
       <div className="controls-column">
-      <section className="card control-card" aria-labelledby="color-title"><div className="card-heading"><span className="icon-tile"><Icon name="palette" size={28}/></span><div><h3 id="color-title">Color Control</h3><p>Choose the light colour</p></div></div><div className="color-preview" style={{ background: color }}><span className="preview-label">Selected colour</span></div><div className="color-picker-row"><label className="picker-label" htmlFor="light-color">Choose colour<span>Published when your selection is confirmed</span></label><div className="color-input-wrap"><input ref={colorInput} id="light-color" type="color" value={color} disabled={sending} onChange={e => { editVersions.current.color++; setColorValue(e.target.value); }}/><code>{color.toUpperCase()}</code></div></div><div className="rgb-values" aria-live="polite">{["R", "G", "B"].map((label, i) => <div key={label}><span>{label}</span><output>{rgb[i]}</output></div>)}</div></section>
+      <section className="card control-card" aria-labelledby="color-title"><div className="card-heading"><span className="icon-tile"><Icon name="palette" size={28}/></span><div><h3 id="color-title">Color Control</h3><p>Choose the light colour</p></div></div><div className="color-preview" style={{ background: color }}><span className="preview-label">Selected colour</span></div><div className="color-picker-row"><label className="picker-label" htmlFor="light-color">Choose colour</label><div className="color-input-wrap"><input id="light-color" type="color" value={color} disabled={sending} onChange={e => { editVersions.current.color++; setColorValue(e.target.value); }}/><code>{color.toUpperCase()}</code></div></div><div className="rgb-values" aria-live="polite">{["R", "G", "B"].map((label, i) => <div key={label}><span>{label}</span><output>{rgb[i]}</output></div>)}</div><button className="button primary apply-button" disabled={sending} onClick={() => void applyColor()}><Icon name="check" size={20}/>{sending ? "Sending…" : "Apply colour"}</button><p className="control-note">Choose a colour, then apply to send your selection.</p></section>
       <section className="card control-card brightness-card" aria-labelledby="brightness-title"><div className="card-heading"><span className="icon-tile"><Icon name="sun" size={29}/></span><div><h3 id="brightness-title">Brightness Control</h3><p>Adjust overall light brightness</p></div></div><div className="brightness-display"><span className="sun-halo"><Icon name="sun" size={38}/></span><output htmlFor="brightness">{brightness}<small>%</small></output><span>Selected brightness</span></div><div className="range-block"><input id="brightness" aria-label="Light brightness" type="range" min="0" max="100" value={brightness} disabled={sending} onChange={e => { editVersions.current.brightness++; setBrightnessValue(Number(e.target.value)); }} style={{ "--range-progress": `${brightness}%` } as CSSProperties}/><div className="range-labels"><span>0%</span><span>100%</span></div></div><button className="button primary apply-button" disabled={sending} onClick={() => void applyBrightness()}><Icon name="check" size={20}/>{sending ? "Sending…" : "Apply brightness"}</button><p className="control-note">Move the slider, then apply to send your selection.</p></section>
       <BatteryStatus/>
       </div>

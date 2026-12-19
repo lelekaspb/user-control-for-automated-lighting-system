@@ -13,6 +13,75 @@ test("displayed times use 24-hour hours and minutes", () => {
   assert.equal(formatTime(new Date(2026, 0, 1, 22, 59)), "22:59");
 });
 
+test("colour selection is previewed until applied and reports publishing failures", async () => {
+  const states = [];
+  let stateIndex = 0;
+  const react = {
+    useCallback(callback) { return callback; },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], value => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
+    },
+    useRef(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = { current: initial };
+      return states[index];
+    },
+    useEffect() {},
+  };
+  const calls = [];
+  const pending = [];
+  const source = readFileSync(new URL("../app/dashboard/LightControls.tsx", import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports, require: name => {
+    if (name === "react") return react;
+    if (name === "react/jsx-runtime") return jsxRuntime;
+    if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
+    if (name === "@/lib/format-time") return { formatTime };
+    if (name === "./thresholdSimulation") return { simulateLightsOn };
+    if (name === "./actions") return { setColor: value => { calls.push(value); return new Promise(resolve => pending.push(resolve)); } };
+    throw new Error(`Unexpected module: ${name}`);
+  } });
+  function render() { stateIndex = 0; return exports.default(); }
+  function find(node, predicate) {
+    if (Array.isArray(node)) return node.map(child => find(child, predicate)).find(Boolean);
+    if (!node?.props) return null;
+    return predicate(node) ? node : find(node.props.children, predicate);
+  }
+  const button = root => find(root, node => node.type === "button" &&
+    Array.isArray(node.props.children) && node.props.children.includes("Apply colour"));
+  let root = render();
+  find(root, node => node.type === "input" && node.props.id === "light-color").props.onChange({ target: { value: "#123456" } });
+  root = render();
+  assert.equal(find(root, node => node.props.className === "color-preview").props.style.background, "#123456");
+  assert.equal(find(root, node => node.type === "code" && node.props.children === "#123456").props.children, "#123456");
+  assert.deepEqual(calls, []);
+  const apply = button(root).props.onClick;
+  apply();
+  apply();
+  root = render();
+  assert.deepEqual(calls, ["#123456"]);
+  assert.equal(find(root, node => node.type === "input" && node.props.id === "light-color").props.disabled, true);
+  pending.shift()({ ok: true });
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(button(root).props.disabled, false);
+  assert.equal(find(root, node => node.props.className === "feedback success").props.children[1].props.children[0], "Colour command published to the broker.");
+  find(root, node => node.type === "input" && node.props.id === "light-color").props.onChange({ target: { value: "#abcdef" } });
+  root = render();
+  button(root).props.onClick();
+  pending.shift()({ ok: false, error: "Could not reach the broker" });
+  await new Promise(setImmediate);
+  root = render();
+  assert.deepEqual(calls, ["#123456", "#abcdef"]);
+  assert.equal(find(root, node => node.props.role === "alert").props.children[1].props.children[0], "Could not reach the broker");
+  assert.equal(button(root).props.disabled, false);
+});
+
 test("light status follows the authenticated settings read", async () => {
   const states = [];
   const effects = [];

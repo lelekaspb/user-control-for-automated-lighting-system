@@ -214,7 +214,7 @@ test("battery card displays report age and errors without claiming online status
   nextCleanup = effect();
   await new Promise(setImmediate);
   card = render();
-  assert.match(text(card), /Last update 2 hours ago.*The device may be offline or out of battery\./);
+  assert.match(text(card), /Last update 2 hours ago.*The device may be offline\./);
   result = { ...result, timestamp: now + 120 };
   nextCleanup();
   render();
@@ -247,15 +247,64 @@ test("battery card displays report age and errors without claiming online status
     }
     assert.ok(find(card, node => node.type === "strong" && node.props.children.includes(percent)));
   }
-  result = { ...result, percent: 9, timestamp: now - 7200, stale: true };
+  for (const [percent, level, normalMessage] of [
+    [0, "critical", "Battery empty. Charge it to use the light."],
+    [9, "critical", "Battery almost empty. The light may switch off soon."],
+    [10, "low", "Battery low. The light needs sun or charging soon."],
+    [20, null, null],
+  ]) {
+    for (const ageSeconds of [179, 180, 600, 601]) {
+      result = { ...result, percent, timestamp: now - ageSeconds, stale: true };
+      nextCleanup();
+      render();
+      nextCleanup = effect();
+      await new Promise(setImmediate);
+      card = render();
+      const probablySwitchedOff = ageSeconds > 600 && percent < 10;
+      const warning = find(card, node => node.props.className?.includes("battery-warning"));
+      if (level) {
+        assert.equal(warning.props.className, `battery-warning battery-warning--${level}`);
+        assert.equal(text(warning), probablySwitchedOff
+          ? "Last report showed an almost empty battery. The light has probably switched off."
+          : normalMessage);
+      } else {
+        assert.ok(!warning);
+      }
+      const content = text(card);
+      assert.equal(content.includes("The light has probably switched off."), probablySwitchedOff);
+      if (ageSeconds < 180) {
+        assert.match(content, /Updated 2 min ago/);
+        assert.doesNotMatch(content, /The device may be offline/);
+      } else {
+        assert.match(content, /Last update/);
+        if (!probablySwitchedOff) {
+          assert.ok(content.includes(ageSeconds > 600
+            ? "The device may be offline."
+            : "The device may be offline or out of battery."));
+        }
+      }
+    }
+  }
+  for (const timestamp of [null, now + 120]) {
+    result = { ...result, percent: 9, timestamp, stale: true };
+    nextCleanup();
+    render();
+    nextCleanup = effect();
+    await new Promise(setImmediate);
+    card = render();
+    assert.equal(text(find(card, node => node.props.className === "battery-warning battery-warning--critical")),
+      "Battery almost empty. The light may switch off soon.");
+    assert.doesNotMatch(text(card), /probably switched off/);
+  }
+  result = { ok: true, status: "low_voltage", timestamp: now - 601, stale: true };
   nextCleanup();
   render();
   nextCleanup = effect();
   await new Promise(setImmediate);
   card = render();
-  assert.equal(text(find(card, node => node.props.className === "battery-warning battery-warning--critical")),
-    "Last report: Battery almost empty. The light may switch off soon.");
-  assert.match(text(card), /Last update 2 hours ago.*The device may be offline or out of battery/);
+  assert.match(text(card), /Battery not detected\. Check the battery and wiring\./);
+  assert.match(text(card), /The device may be offline\./);
+  assert.doesNotMatch(text(card), /probably switched off/);
   result = { ok: true, status: "low_voltage", timestamp: null, stale: true };
   nextCleanup();
   render();
