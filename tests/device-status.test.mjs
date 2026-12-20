@@ -43,7 +43,10 @@ test("colour selection is previewed until applied and reports publishing failure
     if (name === "next/link" || name === "../components/Icon") return { __esModule: true, default: () => null };
     if (name === "@/lib/format-time") return { formatTime };
     if (name === "./thresholdSimulation") return { simulateLightsOn };
-    if (name === "./actions") return { setColor: value => { calls.push(value); return new Promise(resolve => pending.push(resolve)); } };
+    if (name === "./actions") return {
+      setColor: value => { calls.push(value); return new Promise(resolve => pending.push(resolve)); },
+      setBrightness: value => { calls.push(value); return new Promise(resolve => pending.push(resolve)); },
+    };
     throw new Error(`Unexpected module: ${name}`);
   } });
   function render() { stateIndex = 0; return exports.default(); }
@@ -70,16 +73,22 @@ test("colour selection is previewed until applied and reports publishing failure
   await new Promise(setImmediate);
   root = render();
   assert.equal(button(root).props.disabled, false);
-  assert.equal(find(root, node => node.props.className === "feedback success").props.children[1].props.children[0], "Colour command published to the broker.");
+  assert.equal(find(root, node => node.props.className === "feedback success").props.children[1].props.children[0], "Colour sent. Select Refresh under Your light to check the setting.");
   find(root, node => node.type === "input" && node.props.id === "light-color").props.onChange({ target: { value: "#abcdef" } });
   root = render();
   button(root).props.onClick();
-  pending.shift()({ ok: false, error: "Could not reach the broker" });
+  pending.shift()({ ok: false, error: "Could not confirm the colour was sent. Please try again." });
   await new Promise(setImmediate);
   root = render();
   assert.deepEqual(calls, ["#123456", "#abcdef"]);
-  assert.equal(find(root, node => node.props.role === "alert").props.children[1].props.children[0], "Could not reach the broker");
+  assert.equal(find(root, node => node.props.role === "alert").props.children[1].props.children[0], "Could not confirm the colour was sent. Please try again.");
   assert.equal(button(root).props.disabled, false);
+  find(root, node => node.type === "button" && Array.isArray(node.props.children) && node.props.children.includes("Apply brightness")).props.onClick();
+  pending.shift()({ ok: true });
+  await new Promise(setImmediate);
+  root = render();
+  assert.equal(find(root, node => node.props.className === "feedback success").props.children[1].props.children[0],
+    "Brightness sent. Select Refresh under Your light to check the setting.");
 });
 
 test("light status follows the authenticated settings read", async () => {
@@ -297,11 +306,13 @@ test("automatic lighting buttons follow verified device mode, not published comm
   assert.deepEqual(commands, [false]);
   assert.equal(enabled(root).props.disabled, true);
   assert.equal(disabled(root).props.disabled, true);
+  assert.equal(find(root, node => node.props.className?.startsWith("automation-feedback")).props.children[0], "Automatic lighting setting sent. Checking your light…");
   pending.shift()(snapshot(false));
   await new Promise(setImmediate);
   root = render();
   assert.equal(enabled(root).props.disabled, false);
   assert.equal(disabled(root).props.disabled, true);
+  assert.equal(find(root, node => node.props.className?.startsWith("automation-feedback")).props.children[0], "Automatic lighting disabled. Your light confirmed the setting.");
 
   enabled(root).props.onClick();
   await new Promise(setImmediate);
@@ -312,7 +323,7 @@ test("automatic lighting buttons follow verified device mode, not published comm
   assert.equal(disabled(root).props.disabled, true);
   assert.match(find(root, node => node.props.role === "alert").props.children[0], /different setting/);
 
-  commandResult = { ok: false, error: "Could not reach the broker" };
+  commandResult = { ok: false, error: "Could not confirm the automatic lighting setting was sent. Please try again." };
   enabled(root).props.onClick();
   await new Promise(setImmediate);
   pending.shift()(snapshot(false));
@@ -320,7 +331,7 @@ test("automatic lighting buttons follow verified device mode, not published comm
   root = render();
   assert.equal(enabled(root).props.disabled, false);
   assert.equal(disabled(root).props.disabled, true);
-  assert.match(find(root, node => node.props.role === "alert").props.children[0], /broker/);
+  assert.match(find(root, node => node.props.role === "alert").props.children[0], /Could not confirm the automatic lighting setting was sent/);
 
   commandResult = { ok: true };
   enabled(root).props.onClick();
@@ -328,6 +339,8 @@ test("automatic lighting buttons follow verified device mode, not published comm
   pending.shift()({ ok: false, error: "Device unavailable" });
   await new Promise(setImmediate);
   root = render();
+  assert.equal(find(root, node => node.props.className === "automation-feedback error").props.children[0],
+    "Automatic lighting setting sent, but your light could not confirm it. Select Refresh to try again.");
   assert.equal(enabled(root).props.disabled, true);
   assert.equal(disabled(root).props.disabled, true);
   button(root, "Refresh").props.onClick();
@@ -425,7 +438,7 @@ test("dark level preview and save follow the last verified device setting", asyn
   root = render();
   assert.equal(input(root, "ldr-threshold").props.value, 500);
   assert.match(text(root), /Not saved yet/);
-  assert.match(text(root), /different dark level/);
+  assert.match(text(root), /Dark level sent, but your light reported a different setting/);
   assert.ok(find(root, node => node.type === "a" && node.props.href === "#enable-automatic-lighting"));
   assert.match(text(find(root, node => node.props.className?.startsWith("ambient-status"))), /Preview: lights off/);
   button(root, "Save dark level").props.onClick();
@@ -437,16 +450,16 @@ test("dark level preview and save follow the last verified device setting", asyn
   assert.ok(!find(root, node => node.type === "a" && node.props.href === "#enable-automatic-lighting"));
   assert.notEqual(marker(root).props.style.left, initialMarker);
   assert.match(text(find(root, node => node.props.className?.startsWith("ambient-status"))), /Preview: lights on/);
-  assert.match(text(root), /Dark level applied at last verification/);
+  assert.match(text(root), /Dark level saved\. Your light confirmed the setting\./);
   assert.ok(!text(root).includes("Device confirmation is not available"));
   input(root, "ldr-threshold").props.onChange({ target: { value: "600" } });
   root = render();
-  commandResult = { ok: false, error: "Could not reach the broker" };
+  commandResult = { ok: false, error: "Could not confirm the dark level was sent. Please try again." };
   button(root, "Save dark level").props.onClick();
   await new Promise(setImmediate);
   root = render();
   assert.match(text(root), /Not saved yet/);
-  assert.match(text(root), /Could not reach the broker/);
+  assert.match(text(root), /Could not confirm the dark level was sent/);
   commandResult = { ok: true };
   button(root, "Save dark level").props.onClick();
   await new Promise(setImmediate);
@@ -455,7 +468,7 @@ test("dark level preview and save follow the last verified device setting", asyn
   root = render();
   assert.ok(!marker(root));
   assert.ok(!text(root).includes("Not saved yet"));
-  assert.match(text(root), /dark level could not be verified/);
+  assert.match(text(root), /Dark level sent, but your light could not confirm the setting\. Select Refresh to try again\./);
   button(root, "Save dark level").props.onClick();
   await new Promise(setImmediate);
   root = render();

@@ -34,7 +34,7 @@ export async function setColor(color: string) {
     return { ok: true };
   } catch (err) {
     console.error("[mqtt] color publish failed", err);
-    return { ok: false, error: "Could not reach the broker" };
+    return { ok: false, error: "Could not confirm the colour was sent. Please try again." };
   }
 }
 
@@ -49,7 +49,7 @@ export async function setBrightness(brightness: number) {
     return { ok: true };
   } catch (err) {
     console.error("[mqtt] brightness publish failed", err);
-    return { ok: false, error: "Could not reach the broker" };
+    return { ok: false, error: "Could not confirm the brightness was sent. Please try again." };
   }
 }
 
@@ -64,7 +64,7 @@ export async function setLdrThreshold(threshold: number) {
     return { ok: true };
   } catch (err) {
     console.error("[mqtt] LDR threshold publish failed", err);
-    return { ok: false, error: "Could not reach the broker" };
+    return { ok: false, error: "Could not confirm the dark level was sent. Please try again." };
   }
 }
 
@@ -79,7 +79,7 @@ export async function setLdrEnabled(enabled: boolean) {
     return { ok: true };
   } catch (err) {
     console.error("[mqtt] automatic lighting publish failed", err);
-    return { ok: false, error: "Could not reach the broker" };
+    return { ok: false, error: "Could not confirm the automatic lighting setting was sent. Please try again." };
   }
 }
 

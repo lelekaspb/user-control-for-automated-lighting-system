@@ -108,7 +108,7 @@ export default function LightControls() {
   const [previewLightsOn, setPreviewLightsOn] = useState(true);
   const [sending, setSending] = useState(false);
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ text: string; error: boolean; confirmed?: boolean } | null>(null);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [automationMessage, setAutomationMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [deviceSettings, setDeviceSettings] = useState<LightingState | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -180,7 +180,7 @@ export default function LightControls() {
     setMessage(null);
     try {
       const result = await setColor(color);
-      setMessage({ error: !result.ok, text: result.ok ? "Colour command published to the broker." : result.error ?? "Colour command failed." });
+      setMessage({ error: !result.ok, text: result.ok ? "Colour sent. Select Refresh under Your light to check the setting." : result.error ?? "Could not send the colour. Please try again." });
     } catch {
       setMessage({ error: true, text: "The colour request failed. Please try again." });
     } finally { busy.current = false; setSending(false); }
@@ -194,7 +194,7 @@ export default function LightControls() {
     setMessage(null);
     try {
       const result = await setBrightness(brightness);
-      setMessage({ error: !result.ok, text: result.ok ? `Brightness command (${brightness}%) published to the broker.` : result.error ?? "Brightness command failed." });
+      setMessage({ error: !result.ok, text: result.ok ? "Brightness sent. Select Refresh under Your light to check the setting." : result.error ?? "Could not send the brightness. Please try again." });
     } catch {
       setMessage({ error: true, text: "The brightness request failed. Please try again." });
     } finally { busy.current = false; setSending(false); }
@@ -214,8 +214,8 @@ export default function LightControls() {
       setLoadingSettings(true);
       const state = await refreshSettings(true);
       setMessage(state?.threshold === ldrThreshold
-        ? { error: false, confirmed: true, text: "Dark level applied at last verification." }
-        : { error: true, text: state ? "The light reported a different dark level. Your selection has not been applied." : "The command was sent, but the dark level could not be verified. Select Refresh to try again." });
+        ? { error: false, text: "Dark level saved. Your light confirmed the setting." }
+        : { error: true, text: state ? "Dark level sent, but your light reported a different setting. Select Refresh to check again." : "Dark level sent, but your light could not confirm the setting. Select Refresh to try again." });
     } catch {
       setMessage({ error: true, text: "The automatic lighting request failed. Please try again." });
     } finally { busy.current = false; setSending(false); }
@@ -229,12 +229,12 @@ export default function LightControls() {
     setAutomationMessage({ error: false, text: "Sending request…" });
     try {
       const result = await setLdrEnabled(enabled);
-      setAutomationMessage({ error: !result.ok, text: result.ok ? "Command published. Reading device setting…" : result.error ?? "Automatic lighting command failed." });
+      setAutomationMessage({ error: !result.ok, text: result.ok ? "Automatic lighting setting sent. Checking your light…" : result.error ?? "Could not send the automatic lighting setting. Please try again." });
       const state = await refreshSettings(true);
       if (result.ok) {
         setAutomationMessage(state?.ldrEnabled === enabled
-          ? { error: false, text: `Automatic lighting ${enabled ? "enabled" : "disabled"} at last verification.` }
-          : { error: true, text: state?.ldrEnabled == null ? "Command published, but the device setting could not be verified. Select Refresh to try again." : "Command published, but the device reported a different setting." });
+          ? { error: false, text: `Automatic lighting ${enabled ? "enabled" : "disabled"}. Your light confirmed the setting.` }
+          : { error: true, text: state?.ldrEnabled == null ? "Automatic lighting setting sent, but your light could not confirm it. Select Refresh to try again." : "Automatic lighting setting sent, but your light reported a different setting. Select Refresh to check again." });
       }
     } catch {
       setDeviceSettings(null);
@@ -345,7 +345,7 @@ export default function LightControls() {
       </section>
       </div>
     </div>
-    {message && <div className={`feedback ${message.error ? "error" : "success"}`} role={message.error ? "alert" : "status"}><Icon name={message.error ? "info" : "check"} size={21}/><span>{message.text}{message.error && message.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}{!message.error && !message.confirmed && <small> Device confirmation is not available.</small>}</span></div>}
+    {message && <div className={`feedback ${message.error ? "error" : "success"}`} role={message.error ? "alert" : "status"}><Icon name={message.error ? "info" : "check"} size={21}/><span>{message.text}{message.error && message.text === "Login required" && <>{" – "}<Link href="/login" className="underline">log in</Link></>}</span></div>}
   </div>;
 }
 

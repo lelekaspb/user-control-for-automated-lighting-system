@@ -56,7 +56,7 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
     exports,
     require: load,
     process: { env },
-    console,
+    console: { error() {} },
   });
   const wifiSource = readFileSync(new URL("../app/settings/actions.ts", import.meta.url), "utf8");
   const wifiCompiled = ts.transpileModule(wifiSource, {
@@ -102,6 +102,11 @@ test("lighting and Wi-Fi commands publish authenticated payloads with the correc
     assert.equal(options.retain, index < 4);
   }
 
+  env.MQTT_URL = "";
+  assert.equal((await exports.setColor("#ff8001")).error, "Could not confirm the colour was sent. Please try again.");
+  assert.equal((await exports.setBrightness(50)).error, "Could not confirm the brightness was sent. Please try again.");
+  assert.equal((await exports.setLdrThreshold(100)).error, "Could not confirm the dark level was sent. Please try again.");
+  assert.equal((await exports.setLdrEnabled(true)).error, "Could not confirm the automatic lighting setting was sent. Please try again.");
   modules["@/lib/auth"].requireCommandAccess = async () => ({ ok: false, error: "Login required" });
   assert.equal((await exports.setLdrEnabled(true)).error, "Login required");
   assert.equal(published.length, 9);
